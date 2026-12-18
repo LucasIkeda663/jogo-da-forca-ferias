@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import os
@@ -7,7 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from fastapi import FastAPI, Body, HTTPException
+import httpx
+from fastapi import FastAPI, Body, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from upstash_redis import Redis
 
@@ -15,6 +17,7 @@ APP_DIR = Path(__file__).resolve().parent
 STATE_KEY = "ultimo-antes-ferias:state:v1"
 LOCK_KEY = "ultimo-antes-ferias:lock:v1"
 LOCK_RELEASE_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+EVENT_CHANNEL = "forca-firma:events"
 
 BANK = [
     {"word": "FERIAS", "hint": "Período de descanso tão esperado"},
@@ -163,6 +166,12 @@ def mutate_state(mutator: Callable):
         state["state_version"] = int(state.get("state_version", 0)) + 1
         result = mutator(state)
         save_state(redis, state)
+        # Publica somente um aviso de atualização; o estado completo continua no Redis.
+        # Se o Pub/Sub falhar, a jogada continua válida e o polling serve de contingência.
+        try:
+            redis.publish(EVENT_CHANNEL, str(state.get("state_version", 0)))
+        except Exception:
+            pass
         return result
     finally:
         try:
@@ -302,6 +311,62 @@ def snapshot(state):
         "currentTurnId": current_turn_id, "currentTurnName": current_turn_name,
         "readyCount": ready_count, "totalPlayers": len(state["players"]),
     }
+
+
+@app.websocket("/ws")
+async def realtime_websocket(websocket: WebSocket):
+    await websocket.accept()
+
+    redis_url = os.getenv("UPSTASH_REDIS_REST_URL") or os.getenv("KV_REST_API_URL")
+    redis_token = os.getenv("UPSTASH_REDIS_REST_TOKEN") or os.getenv("KV_REST_API_TOKEN")
+    if not redis_url or not redis_token:
+        await websocket.close(code=1011)
+        return
+
+    headers = {
+        "Authorization": f"Bearer {redis_token}",
+        "Accept": "text/event-stream",
+    }
+
+    async def forward_events():
+        subscribe_url = f"{redis_url.rstrip('/')}/subscribe/{EVENT_CHANNEL}"
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with client.stream("POST", subscribe_url, headers=headers) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if line.startswith("data: message,"):
+                        await websocket.send_text("update")
+
+    async def receive_client_messages():
+        while True:
+            await websocket.receive_text()
+
+    tasks = {
+        asyncio.create_task(forward_events()),
+        asyncio.create_task(receive_client_messages()),
+    }
+    try:
+        done, pending = await asyncio.wait(
+            tasks, return_when=asyncio.FIRST_COMPLETED
+        )
+        for task in done:
+            task.result()
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        try:
+            await websocket.close(code=1011)
+        except Exception:
+            pass
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            await websocket.close()
+        except Exception:
+            pass
 
 
 @app.get("/")
