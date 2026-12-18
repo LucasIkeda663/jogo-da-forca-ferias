@@ -191,8 +191,6 @@
       <div class="host-box" id="hostBox" hidden>
         <div class="sub" id="chooserMessage">É sua vez de sortear a palavra da próxima rodada.</div>
         <div class="row">
-          <button id="newRound">Sortear palavra e iniciar</button>
-          <button id="skipTurn" class="secondary">Passar a vez</button>
           <button id="resetScores" class="secondary">Zerar placar</button>
         </div>
       </div>
@@ -250,8 +248,6 @@
       document.getElementById("entryOverlay").hidden = false;
       document.getElementById("switchUser").disabled = true;
       document.getElementById("readyBtn").disabled = true;
-      document.getElementById("newRound").disabled = true;
-      document.getElementById("skipTurn").disabled = true;
       document.getElementById("resetScores").disabled = true;
       if (kb) kb.querySelectorAll("button").forEach((button) => button.disabled = true);
       document.getElementById("wordGuess").disabled = true;
@@ -401,20 +397,12 @@
       });
 
       const readyBtn = document.getElementById("readyBtn");
-      readyBtn.textContent = myReady ? "Pronto ✓" : "Marcar Pronto";
+      readyBtn.textContent = myReady ? "Pronto ✓" : (["won", "lost"].includes(state.status) ? "Pronto para próxima" : "Marcar Pronto");
       readyBtn.className = myReady ? "ready-on" : "ready-off";
-      readyBtn.disabled = !myId || state.status !== "lobby";
+      readyBtn.disabled = !myId || !["lobby", "won", "lost"].includes(state.status);
 
       const isMyTurn = Boolean(myId && state.hostId === myPublicId);
-      const canChoose = ["choosing", "won", "lost"].includes(state.status);
-      const hostBox = document.getElementById("hostBox");
-      hostBox.hidden = !(isMyTurn && canChoose);
-      document.getElementById("chooserMessage").textContent =
-        state.status === "choosing"
-          ? "É sua vez! Sorteie uma palavra do banco para iniciar a primeira rodada."
-          : "É sua vez de sortear a palavra da próxima rodada.";
-      document.getElementById("newRound").disabled = !isMyTurn || !canChoose;
-      document.getElementById("skipTurn").disabled = !isMyTurn || !canChoose;
+      document.getElementById("hostBox").hidden = true;
       document.getElementById("resetScores").disabled = !myId || !isMyTurn;
     }
 
@@ -444,7 +432,11 @@
 
     function bindEvents() {
       document.getElementById("readyBtn").onclick = async () => {
-        renderState(await postJson("/api/ready", { id: myId }));
+        try {
+          renderState(await postJson("/api/ready", { id: myId }));
+        } catch (error) {
+          document.getElementById("event").textContent = error.message || "Não foi possível marcar pronto.";
+        }
       };
 
       document.getElementById("saveName").onclick = enterGame;
