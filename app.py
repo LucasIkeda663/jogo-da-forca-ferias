@@ -22,6 +22,7 @@ BANK = [
     {"word": "PLANILHA", "hint": "Excel chorando em silêncio"},
 ]
 MAX_WRONG = 6
+INACTIVITY_SECONDS = 300  # 5 minutos sem atividade
 
 app = FastAPI(title="Jogo da Forca - Último dia antes das férias")
 
@@ -67,6 +68,21 @@ def save_state(redis: Redis, state):
     redis.set(STATE_KEY, json.dumps(state, ensure_ascii=False, separators=(",", ":")))
 
 
+def remove_inactive_players(state):
+    now = time.time()
+    expired = [
+        token for token, player in state["players"].items()
+        if now - float(player.get("last_seen", 0)) > INACTIVITY_SECONDS
+    ]
+    for token in expired:
+        player = state["players"].pop(token, None)
+        if player:
+            state["last_event"] = f"{player.get('name', 'Um jogador')} foi removido por inatividade."
+    if expired:
+        state["turn_order"] = [token for token in state["turn_order"] if token in state["players"]]
+        sync_host(state)
+
+
 def mutate_state(mutator: Callable):
     redis = get_redis()
     lock_token = uuid.uuid4().hex
@@ -80,6 +96,7 @@ def mutate_state(mutator: Callable):
         raise HTTPException(status_code=503, detail="A sala está ocupada. Tente novamente em alguns segundos.")
     try:
         state = load_state(redis)
+        remove_inactive_players(state)
         result = mutator(state)
         save_state(redis, state)
         return result
@@ -172,9 +189,20 @@ def home():
 
 @app.get("/api/state")
 def api_state():
-    redis = get_redis()
-    state = load_state(redis)
-    return JSONResponse(snapshot(state), headers={"Cache-Control": "no-store"})
+    state = mutate_state(lambda current: snapshot(current))
+    return JSONResponse(state, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/heartbeat")
+def api_heartbeat(data: dict = Body(default={})):
+    def action(state):
+        token = str(data.get("id") or "")
+        player = state["players"].get(token)
+        if not player:
+            return {"expired": True, "state": snapshot(state)}
+        player["last_seen"] = time.time()
+        return {"expired": False, "state": snapshot(state)}
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/join")
@@ -182,7 +210,7 @@ def api_join():
     def action(state):
         token = uuid.uuid4().hex[:8]
         name = f"Jogador-{token[:4].upper()}"
-        state["players"][token] = {"id": token, "name": name, "score": 0, "ready": False}
+        state["players"][token] = {"id": token, "name": name, "score": 0, "ready": False, "last_seen": time.time()}
         state["turn_order"].append(token)
         sync_host(state)
         return {"id": token, "name": name, "state": snapshot(state)}
@@ -230,7 +258,7 @@ def api_leave(data: dict = Body(default={} )):
             state["last_event"] = f"{leaving['name']} saiu da sala."
         new_token = uuid.uuid4().hex[:8]
         new_name = f"Jogador-{new_token[:4].upper()}"
-        state["players"][new_token] = {"id": new_token, "name": new_name, "score": 0, "ready": False}
+        state["players"][new_token] = {"id": new_token, "name": new_name, "score": 0, "ready": False, "last_seen": time.time()}
         state["turn_order"].append(new_token)
         if was_host:
             state["host_id"] = new_token
