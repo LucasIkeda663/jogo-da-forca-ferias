@@ -208,15 +208,21 @@ def sync_turn(state):
 
 
 def advance_turn(state):
-    sync_turn(state)
-    eligible = [tid for tid in state["turn_order"] if int(state["players"][tid].get("wrong_count", 0)) < MAX_WRONG]
+    order = [tid for tid in state.get("turn_order", []) if tid in state["players"]]
+    state["turn_order"] = order
+    eligible = [tid for tid in order if int(state["players"][tid].get("wrong_count", 0)) < MAX_WRONG]
     current = state.get("current_turn_id")
     if not eligible:
         state["current_turn_id"] = None
-    elif current in eligible:
-        state["current_turn_id"] = eligible[(eligible.index(current) + 1) % len(eligible)]
-    else:
-        state["current_turn_id"] = eligible[0]
+        return
+    if current in order:
+        start = order.index(current)
+        for offset in range(1, len(order) + 1):
+            candidate = order[(start + offset) % len(order)]
+            if candidate in eligible:
+                state["current_turn_id"] = candidate
+                return
+    state["current_turn_id"] = eligible[0]
 
 
 def reset_ready(state, value=False):
