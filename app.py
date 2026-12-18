@@ -163,6 +163,9 @@ def snapshot(state):
     secret = state["secret_word"]
     guessed = set(state["guessed"])
     slots = [ch if ch in guessed else "" for ch in secret]
+    revealed_count = sum(1 for ch in slots if ch)
+    min_revealed_for_word = (len(secret) + 2) // 3
+    word_guess_bonus = max(10, 50 - max(0, revealed_count - min_revealed_for_word) * 5)
     board = [{"id": public_player_id(token, p), "name": p.get("name", "Jogador"),
               "score": int(p.get("score", 0)), "ready": bool(p.get("ready", False))}
              for token, p in state["players"].items()]
@@ -175,6 +178,9 @@ def snapshot(state):
     return {
         "slots": slots,
         "length": len(secret),
+        "revealedCount": revealed_count,
+        "minRevealedForWord": min_revealed_for_word,
+        "wordGuessBonus": word_guess_bonus,
         "hint": state["hint"],
         "guessed": sorted(guessed),
         "wrongCount": state["wrong_count"],
@@ -340,10 +346,16 @@ def api_guess_word(data: dict = Body(default={} )):
             state["last_event"] = "Digite a palavra completa para tentar."
             return snapshot(state)
         secret = state["secret_word"]
+        revealed_count = sum(1 for ch in secret if ch in set(state["guessed"]))
+        min_revealed = (len(secret) + 2) // 3
+        if revealed_count < min_revealed:
+            state["last_event"] = f"Revele pelo menos {min_revealed} letras da palavra antes de tentar adivinhar. ({revealed_count}/{min_revealed})"
+            return snapshot(state)
+        bonus = max(10, 50 - max(0, revealed_count - min_revealed) * 5)
         if attempt == secret:
-            player["score"] += 25
+            player["score"] += bonus
             state["status"] = "won"
-            state["last_event"] = f"{player['name']} acertou a palavra completa (+25 bônus)!"
+            state["last_event"] = f"{player['name']} acertou a palavra completa (+{bonus} bônus)!"
         else:
             state["wrong_count"] += 1
             player["score"] = max(0, player["score"] - 5)
