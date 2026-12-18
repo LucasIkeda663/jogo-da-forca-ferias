@@ -295,7 +295,10 @@ def api_guess(data: dict = Body(default={} )):
         if state["status"] != "playing":
             state["last_event"] = "Aguardando todos marcarem Pronto para chutar."
             return snapshot(state)
-        letter = normalize_word(str(data.get("letter") or ""))[:1]
+        letter = normalize_word(str(data.get("letter") or ""))
+        if len(letter) != 1:
+            state["last_event"] = "Escolha apenas uma letra por vez."
+            return snapshot(state)
         guessed = set(state["guessed"])
         if letter and letter not in guessed:
             guessed.add(letter)
