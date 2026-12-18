@@ -111,6 +111,7 @@ def initial_state():
         "turn_order": [],
         "host_id": None,
         "current_turn_id": None,
+        "state_version": 0,
     }
 
 
@@ -158,6 +159,8 @@ def mutate_state(mutator: Callable):
     try:
         state = load_state(redis)
         remove_inactive_players(state)
+        # Cada resposta de mutação recebe uma versão monotônica do estado.
+        state["state_version"] = int(state.get("state_version", 0)) + 1
         result = mutator(state)
         save_state(redis, state)
         return result
@@ -288,6 +291,7 @@ def snapshot(state):
     current_turn_name = state["players"][current_turn_token]["name"] if current_turn_token in state["players"] else None
     ready_count = sum(1 for player in state["players"].values() if player.get("ready"))
     return {
+        "stateVersion": int(state.get("state_version", 0)),
         "slots": slots, "length": len(secret), "revealedCount": revealed_count,
         "minRevealedForWord": min_revealed_for_word, "wordGuessBonus": word_guess_bonus,
         "hint": state["hint"], "guessed": sorted(guessed), "wrongCount": 0,
