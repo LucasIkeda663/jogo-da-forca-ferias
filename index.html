@@ -195,6 +195,7 @@
 
   <script>
     let myId = null;
+    let myPublicId = null;
     let pollTimer = null;
     let heartbeatTimer = null;
     let heartbeatInFlight = false;
@@ -202,10 +203,10 @@
     const SESSION_KEY_NAME = "forca-firma-session-v1";
 
     function getSessionKey() {
-      let key = sessionStorage.getItem(SESSION_KEY_NAME);
+      let key = localStorage.getItem(SESSION_KEY_NAME);
       if (!key) {
         key = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(16).slice(2));
-        sessionStorage.setItem(SESSION_KEY_NAME, key);
+        localStorage.setItem(SESSION_KEY_NAME, key);
       }
       return key;
     }
@@ -302,7 +303,7 @@
       let myReady = false;
       (state.leaderboard || []).forEach((p, idx) => {
         const tr = document.createElement("tr");
-        const isMe = p.id === myId;
+        const isMe = p.id === myPublicId;
         if (isMe) {
           document.getElementById("myName").textContent = p.name;
           myReady = Boolean(p.ready);
@@ -318,7 +319,7 @@
       readyBtn.textContent = myReady ? "Pronto ✓" : "Marcar Pronto";
       readyBtn.className = myReady ? "ready-on" : "ready-off";
 
-      const isMyTurn = !state.hostId || state.hostId === myId;
+      const isMyTurn = !state.hostId || state.hostId === myPublicId;
       document.getElementById("turnHost").textContent = state.hostName || "-";
       document.getElementById("turnQueue").textContent = (state.turnOrder || []).join(" → ") || "-";
       document.getElementById("newRound").disabled = !isMyTurn;
@@ -326,24 +327,18 @@
       document.getElementById("customHint").disabled = !isMyTurn;
     }
 
-    let hasLeftSession = false;
-
-    function leaveSession() {
-      if (!myId || hasLeftSession) return;
-      hasLeftSession = true;
-      const payload = new Blob([JSON.stringify({ id: myId })], { type: "application/json" });
-      const sent = navigator.sendBeacon("/api/leave", payload);
-      if (!sent) {
-        fetch("/api/leave", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: myId }),
-          keepalive: true
-        }).catch(() => {});
-      }
-    }
-
-    window.addEventListener("pagehide", leaveSession);
+    // Fechar uma aba não remove o jogador; o heartbeat mantém a sessão ativa.
+    window.addEventListener("storage", async (event) => {
+      if (event.key !== SESSION_KEY_NAME || !event.newValue) return;
+      try {
+        const joined = await postJson("/api/join", { session_key: event.newValue });
+        myId = joined.id;
+        myPublicId = joined.publicId;
+        document.getElementById("nameInput").value = "";
+        document.getElementById("myName").textContent = joined.name;
+        renderState(joined.state);
+      } catch (_) {}
+    });
 
     async function sendHeartbeat() {
       if (!myId || heartbeatInFlight) return;
@@ -353,6 +348,7 @@
         if (result.expired) {
           const joined = await joinSession();
           myId = joined.id;
+          myPublicId = joined.publicId;
           document.getElementById("nameInput").value = "";
           document.getElementById("myName").textContent = joined.name;
           renderState(joined.state);
@@ -383,10 +379,11 @@
 
       document.getElementById("switchUser").onclick = async () => {
         await postJson("/api/leave", { id: myId });
-        sessionStorage.removeItem(SESSION_KEY_NAME);
-        hasLeftSession = false;
+        const newKey = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(16).slice(2));
+        localStorage.setItem(SESSION_KEY_NAME, newKey);
         const joined = await joinSession();
         myId = joined.id;
+        myPublicId = joined.publicId;
         document.getElementById("nameInput").value = "";
         document.getElementById("myName").textContent = joined.name;
         renderState(joined.state);
@@ -417,6 +414,7 @@
       try {
         const joined = await joinSession();
         myId = joined.id;
+        myPublicId = joined.publicId;
         document.getElementById("myName").textContent = joined.name;
         renderState(joined.state);
         await sendHeartbeat();
@@ -428,7 +426,7 @@
             const res = await fetch("/api/state", { cache: "no-store" });
             renderState(await res.json());
           } catch (_) {}
-        }, 1500);
+        }, 3000);
       } catch (err) {
         document.getElementById("event").textContent = "Falha ao ligar à API: " + err.message;
       }
