@@ -182,6 +182,10 @@
       <div id="event" class="event">A aguardar...</div>
       <div class="sub" style="margin-top:14px;">Escolha apenas <strong>uma letra por vez</strong>:</div>
       <div id="keyboard" class="keyboard" aria-label="Teclado de letras"></div>
+      <div class="row" style="margin-top:14px;">
+        <input id="wordGuess" type="text" placeholder="Tentar adivinhar a palavra" maxlength="40" autocomplete="off" />
+        <button id="guessWordBtn">Tentar palavra</button>
+      </div>
 
       <div class="host-box">
         <div class="sub">
@@ -256,6 +260,8 @@
       document.getElementById("skipTurn").disabled = true;
       document.getElementById("resetScores").disabled = true;
       if (kb) kb.querySelectorAll("button").forEach((button) => button.disabled = true);
+      document.getElementById("wordGuess").disabled = true;
+      document.getElementById("guessWordBtn").disabled = true;
     }
 
     async function enterGame() {
@@ -359,6 +365,11 @@
       else if (state.status === "lost") reveal.textContent = `Estouraram! Palavra: ${state.revealWord}`;
       else reveal.textContent = "";
 
+      const wordGuessInput = document.getElementById("wordGuess");
+      const guessWordBtn = document.getElementById("guessWordBtn");
+      wordGuessInput.disabled = !myId || state.status !== "playing";
+      guessWordBtn.disabled = !myId || state.status !== "playing";
+
       const guessedSet = new Set(state.guessed || []);
       const wordSet = new Set(state.slots.filter(Boolean));
       if (kb) {
@@ -433,6 +444,20 @@
       };
 
       document.getElementById("saveName").onclick = enterGame;
+      document.getElementById("guessWordBtn").onclick = async () => {
+        const input = document.getElementById("wordGuess");
+        const word = input.value.trim();
+        if (!word) return;
+        try {
+          renderState(await postJson("/api/guess-word", { id: myId, word }));
+          input.value = "";
+        } catch (error) {
+          document.getElementById("event").textContent = error.message;
+        }
+      };
+      document.getElementById("wordGuess").addEventListener("keydown", (event) => {
+        if (event.key === "Enter") document.getElementById("guessWordBtn").click();
+      });
       document.getElementById("nameInput").addEventListener("keydown", (event) => {
         if (event.key === "Enter") enterGame();
       });
