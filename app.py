@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import time
@@ -88,7 +89,7 @@ def mutate_state(mutator: Callable):
     lock_token = uuid.uuid4().hex
     acquired = False
     for _ in range(30):
-        if redis.set(LOCK_KEY, lock_token, nx=True, px=10000):
+        if redis.set(LOCK_KEY, lock_token, nx=True, px=30000):
             acquired = True
             break
         time.sleep(0.05)
@@ -104,7 +105,7 @@ def mutate_state(mutator: Callable):
         try:
             redis.execute(["EVAL", LOCK_RELEASE_SCRIPT, "1", LOCK_KEY, lock_token])
         except Exception:
-            # O bloqueio também expira automaticamente em 10 segundos.
+            # O bloqueio também expira automaticamente em 30 segundos.
             pass
 
 
@@ -153,14 +154,22 @@ def check_all_ready(state):
         state["last_event"] = f"Todos prontos! Rodada iniciada — Dica: {state['hint']}"
 
 
+def public_player_id(token, player):
+    return player.get("public_id") or hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
 def snapshot(state):
     sync_host(state)
     secret = state["secret_word"]
     guessed = set(state["guessed"])
     slots = [ch if ch in guessed else "" for ch in secret]
-    board = sorted(state["players"].values(), key=lambda p: (-p["score"], p["name"]))
-    host_id = state["host_id"]
-    host_name = state["players"][host_id]["name"] if host_id in state["players"] else None
+    board = [{"id": public_player_id(token, p), "name": p.get("name", "Jogador"),
+              "score": int(p.get("score", 0)), "ready": bool(p.get("ready", False))}
+             for token, p in state["players"].items()]
+    board.sort(key=lambda p: (-p["score"], p["name"].casefold()))
+    host_token = state["host_id"]
+    host_id = public_player_id(host_token, state["players"][host_token]) if host_token in state["players"] else None
+    host_name = state["players"][host_token]["name"] if host_token in state["players"] else None
     queue_names = [state["players"][tid]["name"] for tid in state["turn_order"] if tid in state["players"]]
     ready_count = sum(1 for player in state["players"].values() if player.get("ready"))
     return {
@@ -189,8 +198,10 @@ def home():
 
 @app.get("/api/state")
 def api_state():
-    state = mutate_state(lambda current: snapshot(current))
-    return JSONResponse(state, headers={"Cache-Control": "no-store"})
+    redis = get_redis()
+    state = load_state(redis)
+    remove_inactive_players(state)
+    return JSONResponse(snapshot(state), headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/heartbeat")
@@ -214,16 +225,16 @@ def api_join(data: dict = Body(default={})):
             for existing_id, existing in state["players"].items():
                 if existing.get("session_key") == session_key:
                     existing["last_seen"] = time.time()
-                    return {"id": existing_id, "name": existing["name"], "state": snapshot(state)}
+                    return {"id": existing_id, "publicId": public_player_id(existing_id, existing), "name": existing["name"], "state": snapshot(state)}
         token = uuid.uuid4().hex[:8]
         name = f"Jogador-{token[:4].upper()}"
         state["players"][token] = {
-            "id": token, "name": name, "score": 0, "ready": False,
-            "last_seen": time.time(), "session_key": session_key,
+            "id": token, "public_id": uuid.uuid4().hex[:12], "name": name,
+            "score": 0, "ready": False, "last_seen": time.time(), "session_key": session_key,
         }
         state["turn_order"].append(token)
         sync_host(state)
-        return {"id": token, "name": name, "state": snapshot(state)}
+        return {"id": token, "publicId": public_player_id(token, state["players"][token]), "name": name, "state": snapshot(state)}
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
 
@@ -312,6 +323,9 @@ def api_guess(data: dict = Body(default={} )):
 def api_skip_turn(data: dict = Body(default={} )):
     def action(state):
         sync_host(state)
+        token = str(data.get("id") or "")
+        if not token or token != state.get("host_id"):
+            return snapshot(state)
         if state["turn_order"]:
             skipped = state["players"].get(state["host_id"], {}).get("name", "Alguém")
             advance_host(state)
@@ -357,6 +371,9 @@ def api_new_round(data: dict = Body(default={} )):
 @app.post("/api/reset-scores")
 def api_reset_scores(data: dict = Body(default={} )):
     def action(state):
+        token = str(data.get("id") or "")
+        if not token or token != state.get("host_id"):
+            return snapshot(state)
         for player in state["players"].values():
             player["score"] = 0
         state["last_event"] = "Placar zerado para a próxima partida."
