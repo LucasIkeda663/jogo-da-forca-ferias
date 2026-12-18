@@ -259,7 +259,7 @@
 
     async function enterGame() {
       const input = document.getElementById("nameInput");
-      const name = input.value.trim().replace(/\\s+/g, " ");
+      const name = input.value.trim().replace(/\s+/g, " ");
       if (name.length < 2) {
         document.getElementById("entryMessage").textContent = "Digite um apelido com pelo menos 2 caracteres.";
         input.focus();
