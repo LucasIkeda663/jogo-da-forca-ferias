@@ -197,6 +197,22 @@
     let myId = null;
     let pollTimer = null;
     let heartbeatTimer = null;
+    let heartbeatInFlight = false;
+    let initStarted = false;
+    const SESSION_KEY_NAME = "forca-firma-session-v1";
+
+    function getSessionKey() {
+      let key = sessionStorage.getItem(SESSION_KEY_NAME);
+      if (!key) {
+        key = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(16).slice(2));
+        sessionStorage.setItem(SESSION_KEY_NAME, key);
+      }
+      return key;
+    }
+
+    async function joinSession() {
+      return postJson("/api/join", { session_key: getSessionKey() });
+    }
 
     const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
     const kb = document.getElementById("keyboard");
@@ -330,11 +346,12 @@
     window.addEventListener("pagehide", leaveSession);
 
     async function sendHeartbeat() {
-      if (!myId) return;
+      if (!myId || heartbeatInFlight) return;
+      heartbeatInFlight = true;
       try {
         const result = await postJson("/api/heartbeat", { id: myId });
         if (result.expired) {
-          const joined = await postJson("/api/join");
+          const joined = await joinSession();
           myId = joined.id;
           document.getElementById("nameInput").value = "";
           document.getElementById("myName").textContent = joined.name;
@@ -342,7 +359,11 @@
         } else {
           renderState(result.state);
         }
-      } catch (_) {}
+      } catch (_) {
+        // A próxima batida tenta novamente sem abrir outra sessão.
+      } finally {
+        heartbeatInFlight = false;
+      }
     }
 
     async function sendGuess(letter) {
@@ -362,7 +383,9 @@
 
       document.getElementById("switchUser").onclick = async () => {
         await postJson("/api/leave", { id: myId });
-        const joined = await postJson("/api/join");
+        sessionStorage.removeItem(SESSION_KEY_NAME);
+        hasLeftSession = false;
+        const joined = await joinSession();
         myId = joined.id;
         document.getElementById("nameInput").value = "";
         document.getElementById("myName").textContent = joined.name;
@@ -387,10 +410,12 @@
     }
 
     async function init() {
+      if (initStarted) return;
+      initStarted = true;
       initKeyboard();
       bindEvents();
       try {
-        const joined = await postJson("/api/join");
+        const joined = await joinSession();
         myId = joined.id;
         document.getElementById("myName").textContent = joined.name;
         renderState(joined.state);
