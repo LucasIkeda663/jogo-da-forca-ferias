@@ -401,8 +401,13 @@ def api_guess(data: dict = Body(default={} )):
             state["last_event"] = "A rodada não está em andamento."
             return snapshot(state)
         player.setdefault("wrong_count", 0)
+        sync_turn(state)
+        if token != state.get("current_turn_id"):
+            current = state.get("current_turn_id")
+            state["last_event"] = "Agora é a vez de " + state["players"][current]["name"] + "." if current else "Não há jogadores aptos nesta rodada."
+            return snapshot(state)
         if player["wrong_count"] >= MAX_WRONG:
-            state["last_event"] = f"{player['name']} já foi eliminado e aguarda a próxima rodada."
+            advance_turn(state)
             return snapshot(state)
         letter = normalize_word(str(data.get("letter") or ""))
         if len(letter) != 1:
@@ -438,6 +443,11 @@ def api_guess(data: dict = Body(default={} )):
                 state["status"] = "lost"
                 reset_ready(state, False)
                 state["last_event"] = f"Todos foram eliminados! A palavra era {secret}."
+        if state["status"] == "playing":
+            advance_turn(state)
+            current = state.get("current_turn_id")
+            if current:
+                state["last_event"] += " Próxima vez: " + state["players"][current]["name"] + "."
         return snapshot(state)
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
@@ -453,8 +463,13 @@ def api_guess_word(data: dict = Body(default={} )):
             state["last_event"] = "A rodada não está em andamento."
             return snapshot(state)
         player.setdefault("wrong_count", 0)
+        sync_turn(state)
+        if token != state.get("current_turn_id"):
+            current = state.get("current_turn_id")
+            state["last_event"] = "Agora é a vez de " + state["players"][current]["name"] + "." if current else "Não há jogadores aptos nesta rodada."
+            return snapshot(state)
         if player["wrong_count"] >= MAX_WRONG:
-            state["last_event"] = f"{player['name']} já foi eliminado e aguarda a próxima rodada."
+            advance_turn(state)
             return snapshot(state)
         attempt = normalize_word(str(data.get("word") or ""))
         if len(attempt) < 2:
@@ -485,6 +500,11 @@ def api_guess_word(data: dict = Body(default={} )):
                 state["status"] = "lost"
                 reset_ready(state, False)
                 state["last_event"] = f"Todos foram eliminados! A palavra era {secret}."
+        if state["status"] == "playing":
+            advance_turn(state)
+            current = state.get("current_turn_id")
+            if current:
+                state["last_event"] += " Próxima vez: " + state["players"][current]["name"] + "."
         return snapshot(state)
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
