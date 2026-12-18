@@ -325,6 +325,37 @@ def api_guess(data: dict = Body(default={} )):
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/guess-word")
+def api_guess_word(data: dict = Body(default={} )):
+    def action(state):
+        token = str(data.get("id") or "")
+        player = state["players"].get(token)
+        if not player:
+            return snapshot(state)
+        if state["status"] != "playing":
+            state["last_event"] = "Aguardando todos marcarem Pronto para tentar a palavra."
+            return snapshot(state)
+        attempt = normalize_word(str(data.get("word") or ""))
+        if len(attempt) < 2:
+            state["last_event"] = "Digite a palavra completa para tentar."
+            return snapshot(state)
+        secret = state["secret_word"]
+        if attempt == secret:
+            player["score"] += 25
+            state["status"] = "won"
+            state["last_event"] = f"{player['name']} acertou a palavra completa (+25 bônus)!"
+        else:
+            state["wrong_count"] += 1
+            player["score"] = max(0, player["score"] - 5)
+            if state["wrong_count"] >= MAX_WRONG:
+                state["status"] = "lost"
+                state["last_event"] = f"Fim de jogo! Era \"{secret}\"."
+            else:
+                state["last_event"] = f"{player['name']} tentou a palavra e errou ({state['wrong_count']}/{MAX_WRONG})."
+        return snapshot(state)
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/skip-turn")
 def api_skip_turn(data: dict = Body(default={} )):
     def action(state):
