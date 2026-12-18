@@ -120,6 +120,24 @@
     .part { stroke: var(--text); stroke-width: 4; fill: none; stroke-linecap: round; opacity: 0; }
     .part.on { opacity: 1; }
     .host-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .entry-overlay {
+      position: fixed; inset: 0; z-index: 1000;
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px; background: rgba(2, 6, 23, .78);
+      backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px);
+    }
+    .entry-overlay[hidden] { display: none; }
+    .entry-modal {
+      width: min(100%, 420px); padding: 28px 24px;
+      background: #1e293b; border: 1px solid #475569;
+      border-radius: 20px; box-shadow: 0 24px 80px rgba(0,0,0,.5);
+      text-align: center;
+    }
+    .entry-modal h2 { margin: 0 0 8px; font-size: 1.55rem; }
+    .entry-modal p { color: #cbd5e1; line-height: 1.5; margin: 0 0 20px; }
+    .entry-modal input { width: 100%; padding: 13px 14px; font-size: 1rem; margin-bottom: 10px; }
+    .entry-modal button { width: 100%; padding: 13px 14px; font-size: 1rem; }
+    .entry-modal .entry-message { min-height: 22px; margin: 12px 0 0; color: #fcd34d; font-size: .88rem; }
   </style>
 </head>
 <body>
@@ -137,10 +155,7 @@
       </div>
 
       <div class="row" style="margin-top:8px;">
-        <input id="nameInput" placeholder="Digite seu apelido para participar" maxlength="18" autocomplete="nickname" />
-        <button id="saveName">Entrar no jogo</button>
         <button id="switchUser" class="secondary" disabled>Sair do jogo</button>
-        <span id="entryMessage" class="sub">Você está assistindo como visitante. Informe um apelido para participar.</span>
       </div>
 
       <div class="stage">
@@ -194,6 +209,16 @@
     </aside>
   </div>
 
+  <div id="entryOverlay" class="entry-overlay" role="dialog" aria-modal="true" aria-labelledby="entryTitle">
+    <div class="entry-modal">
+      <h2 id="entryTitle">Entre para jogar!</h2>
+      <p>A partida já está acontecendo. Escolha seu apelido para participar e aparecer no placar.</p>
+      <input id="nameInput" placeholder="Seu apelido (ex.: Ana)" maxlength="18" autocomplete="nickname" />
+      <button id="saveName">Entrar no jogo</button>
+      <p id="entryMessage" class="entry-message">É necessário informar um apelido para jogar.</p>
+    </div>
+  </div>
+
   <script>
     let myId = null;
     let myPublicId = null;
@@ -221,6 +246,7 @@
       myPublicId = null;
       document.getElementById("myName").textContent = "Visitante (somente visualização)";
       document.getElementById("entryMessage").textContent = message;
+      document.getElementById("entryOverlay").hidden = false;
       document.getElementById("switchUser").disabled = true;
       document.getElementById("readyBtn").disabled = true;
       document.getElementById("newRound").disabled = true;
@@ -246,7 +272,7 @@
         myId = joined.id;
         myPublicId = joined.publicId;
         document.getElementById("myName").textContent = joined.name;
-        document.getElementById("entryMessage").textContent = "Você entrou no jogo!";
+        document.getElementById("entryOverlay").hidden = true;
         document.getElementById("switchUser").disabled = false;
         renderState(joined.state);
         await sendHeartbeat();
@@ -380,12 +406,7 @@
       try {
         const result = await postJson("/api/heartbeat", { id: myId });
         if (result.expired) {
-          const joined = await joinSession();
-          myId = joined.id;
-          myPublicId = joined.publicId;
-          document.getElementById("nameInput").value = "";
-          document.getElementById("myName").textContent = joined.name;
-          renderState(joined.state);
+          setSpectatorMode("Sua sessão expirou. Digite seu apelido novamente para voltar ao jogo.");
         } else {
           renderState(result.state);
         }
