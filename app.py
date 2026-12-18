@@ -388,6 +388,8 @@ def api_guess(data: dict = Body(default={} )):
                 player["score"] += hits * 10
                 if all(ch in guessed for ch in secret):
                     state["status"] = "won"
+            reset_ready(state, False)
+                    reset_ready(state, False)
                     player["score"] += 25
                     state["last_event"] = f"{player['name']} fechou \"{secret}\" (+25 bônus)!"
                 else:
@@ -397,6 +399,8 @@ def api_guess(data: dict = Body(default={} )):
                 player["score"] = max(0, player["score"] - 5)
                 if state["wrong_count"] >= MAX_WRONG:
                     state["status"] = "lost"
+                reset_ready(state, False)
+                    reset_ready(state, False)
                     state["last_event"] = f"Fim de jogo! Era \"{secret}\"."
                 else:
                     state["last_event"] = f"{player['name']} errou \"{letter}\" ({state['wrong_count']}/{MAX_WRONG})."
@@ -428,12 +432,14 @@ def api_guess_word(data: dict = Body(default={} )):
         if attempt == secret:
             player["score"] += bonus
             state["status"] = "won"
+            reset_ready(state, False)
             state["last_event"] = f"{player['name']} acertou a palavra completa (+{bonus} bônus)!"
         else:
             state["wrong_count"] += 1
             player["score"] = max(0, player["score"] - 5)
             if state["wrong_count"] >= MAX_WRONG:
                 state["status"] = "lost"
+                reset_ready(state, False)
                 state["last_event"] = f"Fim de jogo! Era \"{secret}\"."
             else:
                 state["last_event"] = f"{player['name']} tentou a palavra e errou ({state['wrong_count']}/{MAX_WRONG})."
