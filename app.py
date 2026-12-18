@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import random
 import time
 import uuid
 from pathlib import Path
@@ -16,11 +17,68 @@ LOCK_KEY = "ultimo-antes-ferias:lock:v1"
 LOCK_RELEASE_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 
 BANK = [
-    {"word": "FERIAS", "hint": "O que começa hoje à tarde"},
+    {"word": "FERIAS", "hint": "Período de descanso tão esperado"},
     {"word": "CAFEZINHO", "hint": "Combustível oficial da firma"},
     {"word": "REUNIAO", "hint": "Poderia ter sido um e-mail"},
-    {"word": "MALAS", "hint": "Hora de arrumar para viajar"},
-    {"word": "PLANILHA", "hint": "Excel chorando em silêncio"},
+    {"word": "MALAS", "hint": "A gente arruma antes de viajar"},
+    {"word": "PLANILHA", "hint": "Onde os números vivem"},
+    {"word": "ESCRITORIO", "hint": "Lugar onde muita gente trabalha"},
+    {"word": "ALMOCO", "hint": "Pausa gostosa no meio do dia"},
+    {"word": "DESCANSO", "hint": "O que todo mundo merece"},
+    {"word": "VIAGEM", "hint": "Passeio para outro lugar"},
+    {"word": "PRAIA", "hint": "Lugar de areia, mar e sol"},
+    {"word": "PISCINA", "hint": "Boa opção para se refrescar"},
+    {"word": "PROTETOR", "hint": "Não pode faltar no sol"},
+    {"word": "CHURRASCO", "hint": "Encontro com comida na brasa"},
+    {"word": "FAMILIA", "hint": "Pessoas queridas da nossa vida"},
+    {"word": "AMIZADE", "hint": "Relação de carinho e confiança"},
+    {"word": "ANIVERSARIO", "hint": "Comemoração de mais um ano de vida"},
+    {"word": "PRESENTE", "hint": "Surpresa embrulhada para alguém"},
+    {"word": "BOLO", "hint": "Doce comum em comemorações"},
+    {"word": "MUSICA", "hint": "Pode animar qualquer ambiente"},
+    {"word": "FILME", "hint": "História para assistir na tela"},
+    {"word": "SERIE", "hint": "Episódios para maratonar"},
+    {"word": "FUTEBOL", "hint": "Esporte de bola muito popular no Brasil"},
+    {"word": "CAMPEONATO", "hint": "Disputa para descobrir o melhor"},
+    {"word": "VIDEOGAME", "hint": "Diversão com controle e tela"},
+    {"word": "CELULAR", "hint": "Aparelho que quase ninguém larga"},
+    {"word": "INTERNET", "hint": "Conecta pessoas do mundo todo"},
+    {"word": "COMPUTADOR", "hint": "Ferramenta de trabalho e diversão"},
+    {"word": "TECLADO", "hint": "Tem letras, números e algumas teclas especiais"},
+    {"word": "MOUSE", "hint": "Ajuda a controlar o computador"},
+    {"word": "IMPRESSORA", "hint": "Máquina que coloca o arquivo no papel"},
+    {"word": "ENTREGA", "hint": "Quando algo chega ao destino"},
+    {"word": "CLIENTE", "hint": "Pessoa que compra ou contrata um serviço"},
+    {"word": "EQUIPE", "hint": "Grupo que trabalha junto"},
+    {"word": "CHEFE", "hint": "Pessoa que coordena o trabalho"},
+    {"word": "SALARIO", "hint": "Pagamento pelo trabalho"},
+    {"word": "FERIADO", "hint": "Dia de folga no calendário"},
+    {"word": "SEGUNDA", "hint": "Primeiro dia útil para muita gente"},
+    {"word": "SEXTAFEIRA", "hint": "Dia que anuncia o fim de semana"},
+    {"word": "FIMDESEMANA", "hint": "Sábado e domingo juntos"},
+    {"word": "ACADEMIA", "hint": "Lugar para treinar o corpo"},
+    {"word": "CAMINHADA", "hint": "Exercício feito colocando um pé na frente do outro"},
+    {"word": "BICICLETA", "hint": "Veículo de duas rodas movido a pedal"},
+    {"word": "RESTAURANTE", "hint": "Lugar para fazer uma refeição"},
+    {"word": "PIPOCA", "hint": "Petisco clássico para ver filme"},
+    {"word": "SORVETE", "hint": "Doce gelado muito bom no calor"},
+    {"word": "CHOCOLATE", "hint": "Doce feito a partir do cacau"},
+    {"word": "HAMBURGUER", "hint": "Lanche com pão e recheio"},
+    {"word": "PIZZA", "hint": "Massa redonda que pode ter vários sabores"},
+    {"word": "AVENTURA", "hint": "Experiência cheia de emoção"},
+    {"word": "SURPRESA", "hint": "Algo inesperado"},
+    {"word": "ALEGRIA", "hint": "Sentimento de felicidade"},
+    {"word": "DIVERSAO", "hint": "O objetivo de um bom jogo"},
+    {"word": "FOTOGRAFIA", "hint": "Registro de um momento"},
+    {"word": "RELAXAR", "hint": "Ficar tranquilo e sem preocupação"},
+    {"word": "DESPERTADOR", "hint": "Toca para acordar"},
+    {"word": "GUARDAROUPA", "hint": "Móvel onde ficam as roupas"},
+    {"word": "CHUVEIRO", "hint": "Equipamento para tomar banho"},
+    {"word": "TRAVESSEIRO", "hint": "Apoia a cabeça na hora de dormir"},
+    {"word": "CHAVE", "hint": "Abre uma porta ou fechadura"},
+    {"word": "MOCHILA", "hint": "Bolsa carregada nas costas"},
+    {"word": "AEROPORTO", "hint": "Lugar de embarque para voos"},
+    {"word": "PASSAPORTE", "hint": "Documento usado em viagens internacionais"},
 ]
 MAX_WRONG = 6
 INACTIVITY_SECONDS = 300  # 5 minutos sem atividade
@@ -43,11 +101,11 @@ def initial_state():
     return {
         "round_idx": 0,
         "secret_word": "",
-        "hint": "Aguardando a pessoa da vez escolher a palavra",
+        "hint": "Aguardando o sorteio da próxima palavra",
         "guessed": [],
         "wrong_count": 0,
         "status": "choosing",
-        "last_event": "Aguardando a pessoa da vez escolher a palavra para iniciar a rodada.",
+        "last_event": "Aguardando a pessoa da vez sortear uma palavra para iniciar a rodada.",
         "players": {},
         "turn_order": [],
         "host_id": None,
@@ -379,7 +437,7 @@ def api_skip_turn(data: dict = Body(default={} )):
             skipped = state["players"].get(state["host_id"], {}).get("name", "Alguém")
             advance_host(state)
             next_name = state["players"].get(state["host_id"], {}).get("name", "Ninguém")
-            state["last_event"] = f"{skipped} pulou a vez. Agora é a vez de {next_name} escolher a palavra."
+            state["last_event"] = f"{skipped} pulou a vez. Agora é a vez de {next_name} sortear a palavra."
         return snapshot(state)
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
@@ -390,25 +448,25 @@ def api_new_round(data: dict = Body(default={} )):
         sync_host(state)
         token = str(data.get("id") or "")
         current_host = state["host_id"]
-        if current_host and token != current_host:
-            host_name = state["players"][current_host]["name"]
+        if not current_host or token != current_host:
+            host_name = state["players"].get(current_host, {}).get("name", "a pessoa da vez")
             result = snapshot(state)
-            result["lastEvent"] = f"Apenas {host_name} pode iniciar a próxima rodada agora (ou use Pular vez)."
+            result["lastEvent"] = f"Apenas {host_name} pode sortear a palavra agora."
             return result
         if state["status"] not in ("choosing", "won", "lost"):
             result = snapshot(state)
-            result["lastEvent"] = "Aguarde o fim da rodada para escolher a próxima palavra."
+            result["lastEvent"] = "Aguarde o fim da rodada para sortear a próxima palavra."
             return result
-        custom_word = normalize_word(str(data.get("word") or ""))
-        custom_hint = str(data.get("hint") or "").strip()[:80]
-        chooser_name = state["players"].get(token, {}).get("name", "Alguém")
-        if len(custom_word) < 3:
-            result = snapshot(state)
-            result["lastEvent"] = "Escolha uma palavra com pelo menos 3 letras para iniciar a rodada."
-            return result
-        state["secret_word"] = custom_word
-        state["hint"] = custom_hint or "Palavra escolhida"
-        state["last_event"] = f"{chooser_name} escolheu a palavra! Todos podem marcar Pronto."
+
+        # Sorteia no servidor: os participantes nunca enviam nem escolhem a palavra.
+        previous_word = state.get("secret_word", "")
+        candidates = [item for item in BANK if item["word"] != previous_word]
+        selected = random.choice(candidates or BANK)
+        chooser_name = state["players"].get(token, {}).get("name", "A pessoa da vez")
+        state["secret_word"] = selected["word"]
+        state["hint"] = selected["hint"]
+        state["round_idx"] = int(state.get("round_idx", 0)) + 1
+        state["last_event"] = f"{chooser_name} sorteou uma palavra do banco! Todos podem marcar Pronto."
         state["guessed"] = []
         state["wrong_count"] = 0
         state["status"] = "lobby"
@@ -416,7 +474,6 @@ def api_new_round(data: dict = Body(default={} )):
         advance_host(state)
         return snapshot(state)
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
-
 
 @app.post("/api/reset-scores")
 def api_reset_scores(data: dict = Body(default={} )):
