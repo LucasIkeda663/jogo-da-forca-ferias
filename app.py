@@ -206,11 +206,21 @@ def api_heartbeat(data: dict = Body(default={})):
 
 
 @app.post("/api/join")
-def api_join():
+def api_join(data: dict = Body(default={})):
     def action(state):
+        # Chave estável por aba: recargas e chamadas repetidas reutilizam o jogador.
+        session_key = str(data.get("session_key") or "").strip()[:100]
+        if session_key:
+            for existing_id, existing in state["players"].items():
+                if existing.get("session_key") == session_key:
+                    existing["last_seen"] = time.time()
+                    return {"id": existing_id, "name": existing["name"], "state": snapshot(state)}
         token = uuid.uuid4().hex[:8]
         name = f"Jogador-{token[:4].upper()}"
-        state["players"][token] = {"id": token, "name": name, "score": 0, "ready": False, "last_seen": time.time()}
+        state["players"][token] = {
+            "id": token, "name": name, "score": 0, "ready": False,
+            "last_seen": time.time(), "session_key": session_key,
+        }
         state["turn_order"].append(token)
         sync_host(state)
         return {"id": token, "name": name, "state": snapshot(state)}
