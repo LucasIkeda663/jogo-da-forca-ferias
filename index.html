@@ -189,11 +189,9 @@
       <div id="wordGuessInfo" class="sub" style="margin-top:6px;">Revele pelo menos 1/3 das letras para tentar a palavra. Quanto menos letras reveladas, maior o bônus (até +50).</div>
 
       <div class="host-box" id="hostBox" hidden>
-        <div class="sub" id="chooserMessage">É sua vez de escolher a palavra da próxima rodada.</div>
+        <div class="sub" id="chooserMessage">É sua vez de sortear a palavra da próxima rodada.</div>
         <div class="row">
-          <input id="customWord" type="password" autocomplete="off" placeholder="Digite a palavra (mín. 3 letras)" />
-          <input id="customHint" placeholder="Dica para os jogadores" />
-          <button id="newRound">Escolher palavra e iniciar</button>
+          <button id="newRound">Sortear palavra e iniciar</button>
           <button id="skipTurn" class="secondary">Passar a vez</button>
           <button id="resetScores" class="secondary">Zerar placar</button>
         </div>
@@ -253,8 +251,6 @@
       document.getElementById("switchUser").disabled = true;
       document.getElementById("readyBtn").disabled = true;
       document.getElementById("newRound").disabled = true;
-      document.getElementById("customWord").disabled = true;
-      document.getElementById("customHint").disabled = true;
       document.getElementById("skipTurn").disabled = true;
       document.getElementById("resetScores").disabled = true;
       if (kb) kb.querySelectorAll("button").forEach((button) => button.disabled = true);
@@ -335,7 +331,7 @@
       badge.className = "badge";
       if (state.status === "choosing") {
         badge.classList.add("lobby");
-        badge.textContent = "Aguardando escolha da palavra";
+        badge.textContent = "Aguardando sorteio da palavra";
       } else if (state.status === "lobby") {
         badge.classList.add("lobby");
         badge.textContent = `Aguardando prontos (${state.readyCount ?? 0}/${state.totalPlayers ?? 0})`;
@@ -415,11 +411,9 @@
       hostBox.hidden = !(isMyTurn && canChoose);
       document.getElementById("chooserMessage").textContent =
         state.status === "choosing"
-          ? "É sua vez! Escolha uma palavra para iniciar a primeira rodada."
-          : "É sua vez de escolher a palavra da próxima rodada.";
+          ? "É sua vez! Sorteie uma palavra do banco para iniciar a primeira rodada."
+          : "É sua vez de sortear a palavra da próxima rodada.";
       document.getElementById("newRound").disabled = !isMyTurn || !canChoose;
-      document.getElementById("customWord").disabled = !isMyTurn || !canChoose;
-      document.getElementById("customHint").disabled = !isMyTurn || !canChoose;
       document.getElementById("skipTurn").disabled = !isMyTurn || !canChoose;
       document.getElementById("resetScores").disabled = !myId || !isMyTurn;
     }
@@ -483,20 +477,15 @@
       };
 
       document.getElementById("newRound").onclick = async () => {
-        const wordInput = document.getElementById("customWord");
-        const word = wordInput.value.trim();
-        const hint = document.getElementById("customHint").value;
-        if (word.replace(/[^a-zA-ZÀ-ÿ]/g, "").length < 3) {
-          document.getElementById("event").textContent = "Digite uma palavra com pelo menos 3 letras.";
-          wordInput.focus();
-          return;
-        }
+        const button = document.getElementById("newRound");
+        button.disabled = true;
+        button.textContent = "Sorteando...";
         try {
-          renderState(await postJson("/api/new-round", { id: myId, word, hint }));
-          wordInput.value = "";
-          document.getElementById("customHint").value = "";
+          renderState(await postJson("/api/new-round", { id: myId }));
         } catch (error) {
           document.getElementById("event").textContent = error.message;
+        } finally {
+          button.textContent = "Sortear palavra e iniciar";
         }
       };
 
