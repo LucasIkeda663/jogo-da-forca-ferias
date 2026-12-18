@@ -239,9 +239,15 @@ def snapshot(state):
     revealed_count = sum(1 for ch in slots if ch)
     min_revealed_for_word = (len(secret) + 2) // 3
     word_guess_bonus = max(10, 50 - max(0, revealed_count - min_revealed_for_word) * 5)
-    board = [{"id": public_player_id(token, p), "name": p.get("name", "Jogador"),
-              "score": int(p.get("score", 0)), "ready": bool(p.get("ready", False))}
-             for token, p in state["players"].items()]
+    board = [{
+        "id": public_player_id(token, p),
+        "name": p.get("name", "Jogador"),
+        "score": int(p.get("score", 0)),
+        "ready": bool(p.get("ready", False)),
+        "wrongCount": int(p.get("wrong_count", 0)),
+        "livesRemaining": max(0, MAX_WRONG - int(p.get("wrong_count", 0))),
+        "eliminated": int(p.get("wrong_count", 0)) >= MAX_WRONG,
+    } for token, p in state["players"].items()]
     board.sort(key=lambda p: (-p["score"], p["name"].casefold()))
     host_token = state["host_id"]
     host_id = public_player_id(host_token, state["players"][host_token]) if host_token in state["players"] else None
@@ -249,24 +255,14 @@ def snapshot(state):
     queue_names = [state["players"][tid]["name"] for tid in state["turn_order"] if tid in state["players"]]
     ready_count = sum(1 for player in state["players"].values() if player.get("ready"))
     return {
-        "slots": slots,
-        "length": len(secret),
-        "revealedCount": revealed_count,
-        "minRevealedForWord": min_revealed_for_word,
-        "wordGuessBonus": word_guess_bonus,
-        "hint": state["hint"],
-        "guessed": sorted(guessed),
-        "wrongCount": state["wrong_count"],
-        "maxWrong": MAX_WRONG,
-        "status": state["status"],
+        "slots": slots, "length": len(secret), "revealedCount": revealed_count,
+        "minRevealedForWord": min_revealed_for_word, "wordGuessBonus": word_guess_bonus,
+        "hint": state["hint"], "guessed": sorted(guessed), "wrongCount": 0,
+        "maxWrong": MAX_WRONG, "status": state["status"],
         "revealWord": secret if state["status"] in ("won", "lost") else None,
-        "lastEvent": state["last_event"],
-        "leaderboard": board,
-        "hostId": host_id,
-        "hostName": host_name,
-        "turnOrder": queue_names,
-        "readyCount": ready_count,
-        "totalPlayers": len(state["players"]),
+        "lastEvent": state["last_event"], "leaderboard": board,
+        "hostId": host_id, "hostName": host_name, "turnOrder": queue_names,
+        "readyCount": ready_count, "totalPlayers": len(state["players"]),
     }
 
 
