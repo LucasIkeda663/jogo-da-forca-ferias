@@ -310,6 +310,25 @@
       document.getElementById("customHint").disabled = !isMyTurn;
     }
 
+    let hasLeftSession = false;
+
+    function leaveSession() {
+      if (!myId || hasLeftSession) return;
+      hasLeftSession = true;
+      const payload = new Blob([JSON.stringify({ id: myId })], { type: "application/json" });
+      const sent = navigator.sendBeacon("/api/leave", payload);
+      if (!sent) {
+        fetch("/api/leave", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: myId }),
+          keepalive: true
+        }).catch(() => {});
+      }
+    }
+
+    window.addEventListener("pagehide", leaveSession);
+
     async function sendHeartbeat() {
       if (!myId) return;
       try {
@@ -342,11 +361,12 @@
       };
 
       document.getElementById("switchUser").onclick = async () => {
-        const switched = await postJson("/api/leave", { id: myId });
-        myId = switched.id;
+        await postJson("/api/leave", { id: myId });
+        const joined = await postJson("/api/join");
+        myId = joined.id;
         document.getElementById("nameInput").value = "";
-        document.getElementById("myName").textContent = switched.name;
-        renderState(switched.state);
+        document.getElementById("myName").textContent = joined.name;
+        renderState(joined.state);
       };
 
       document.getElementById("newRound").onclick = async () => {
