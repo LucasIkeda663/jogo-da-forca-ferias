@@ -73,6 +73,18 @@
     .badge.lobby { border-color: var(--warn); color: #fcd34d; }
     .badge.playing { border-color: var(--ok); color: #86efac; }
     .badge.ended { border-color: var(--accent); color: #7dd3fc; }
+    .connection-status {
+      display: inline-flex; align-items: center; gap: 6px;
+      color: #86efac; font-size: .78rem; font-weight: 700;
+      white-space: nowrap;
+    }
+    .connection-status::before {
+      content: ""; width: 8px; height: 8px; border-radius: 50%;
+      background: currentColor; display: inline-block;
+    }
+    .connection-status[data-status="connecting"],
+    .connection-status[data-status="reconnecting"] { color: #fcd34d; }
+    .connection-status[data-status="offline"] { color: #fca5a5; }
     .stage {
       display: flex;
       gap: 20px;
@@ -179,6 +191,7 @@
         </div>
         <div class="row">
           <span id="statusBadge" class="badge lobby">Aguardando escolha</span>
+          <span id="connectionStatus" class="connection-status" data-status="connecting">Conectando...</span>
           <button id="readyBtn" class="ready-off">Marcar Pronto</button>
         </div>
       </div>
@@ -257,6 +270,11 @@
     let myPublicId = null;
     let pollTimer = null;
     let pollInFlight = false;
+    let refreshQueued = false;
+    let realtimeSocket = null;
+    let realtimeReconnectTimer = null;
+    let realtimePingTimer = null;
+    let realtimeReconnectDelay = 1000;
     // Impede que respostas antigas sobrescrevam um estado mais recente.
     let lastRenderedStateVersion = -1;
     let heartbeatTimer = null;
@@ -549,8 +567,68 @@
       };
     }
 
+    function setConnectionStatus(label, status) {
+      const indicator = document.getElementById("connectionStatus");
+      if (!indicator) return;
+      indicator.textContent = label;
+      indicator.dataset.status = status;
+    }
+
+    function setPollingInterval(milliseconds) {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(refreshState, milliseconds);
+    }
+
+    function connectRealtime() {
+      if (document.hidden) return;
+      if (realtimeSocket && (
+        realtimeSocket.readyState === WebSocket.OPEN ||
+        realtimeSocket.readyState === WebSocket.CONNECTING
+      )) return;
+
+      setConnectionStatus("Conectando...", "connecting");
+      const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      const socket = new WebSocket(protocol + "//" + location.host + "/ws");
+      realtimeSocket = socket;
+
+      socket.addEventListener("open", () => {
+        if (realtimeSocket !== socket) return;
+        realtimeReconnectDelay = 1000;
+        setConnectionStatus("Ao vivo", "online");
+        setPollingInterval(15000);
+        if (realtimePingTimer) clearInterval(realtimePingTimer);
+        realtimePingTimer = setInterval(() => {
+          if (socket.readyState === WebSocket.OPEN) socket.send("ping");
+        }, 20000);
+        refreshState();
+      });
+
+      socket.addEventListener("message", () => refreshState());
+
+      socket.addEventListener("close", () => {
+        if (realtimeSocket !== socket) return;
+        realtimeSocket = null;
+        if (realtimePingTimer) clearInterval(realtimePingTimer);
+        setConnectionStatus("Reconectando...", "reconnecting");
+        setPollingInterval(3000);
+        if (!document.hidden && !realtimeReconnectTimer) {
+          const delay = realtimeReconnectDelay;
+          realtimeReconnectDelay = Math.min(realtimeReconnectDelay * 2, 15000);
+          realtimeReconnectTimer = setTimeout(() => {
+            realtimeReconnectTimer = null;
+            connectRealtime();
+          }, delay);
+        }
+      });
+
+      socket.addEventListener("error", () => socket.close());
+    }
+
     async function refreshState() {
-      if (pollInFlight) return;
+      if (pollInFlight) {
+        refreshQueued = true;
+        return;
+      }
       pollInFlight = true;
       try {
         const response = await fetch("/api/state", {
@@ -560,9 +638,13 @@
         if (!response.ok) throw new Error("Falha ao atualizar a partida.");
         renderState(await response.json());
       } catch (_) {
-        // A próxima consulta tenta novamente automaticamente.
+        // A próxima notificação ou consulta tenta novamente automaticamente.
       } finally {
         pollInFlight = false;
+        if (refreshQueued) {
+          refreshQueued = false;
+          refreshState();
+        }
       }
     }
 
@@ -574,12 +656,22 @@
       setSpectatorMode();
       try {
         await refreshState();
-        if (pollTimer) clearInterval(pollTimer);
-        // Atualização rápida, sem deixar consultas antigas se acumularem.
-        pollTimer = setInterval(refreshState, 1000);
-        window.addEventListener("focus", refreshState);
+        // O WebSocket entrega as mudanças; polling fica como plano de contingência.
+        setPollingInterval(3000);
+        connectRealtime();
+        window.addEventListener("focus", () => {
+          refreshState();
+          connectRealtime();
+        });
         document.addEventListener("visibilitychange", () => {
-          if (!document.hidden) refreshState();
+          if (!document.hidden) {
+            refreshState();
+            connectRealtime();
+          } else {
+            if (realtimeReconnectTimer) clearTimeout(realtimeReconnectTimer);
+            realtimeReconnectTimer = null;
+            if (realtimeSocket) realtimeSocket.close(1000, "Aba em segundo plano");
+          }
         });
         if (heartbeatTimer) clearInterval(heartbeatTimer);
         heartbeatTimer = setInterval(sendHeartbeat, 15000);
