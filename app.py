@@ -220,6 +220,8 @@ def check_all_ready(state):
         state["round_idx"] = int(state.get("round_idx", 0)) + 1
         state["guessed"] = []
         state["wrong_count"] = 0
+        for player in state["players"].values():
+            player["wrong_count"] = 0
         state["status"] = "playing"
         state["last_event"] = f"Todos prontos! Nova rodada iniciada automaticamente — Dica: {state['hint']}"
     elif state["status"] == "lobby":
@@ -308,7 +310,7 @@ def api_join(data: dict = Body(default={})):
         token = uuid.uuid4().hex[:8]
         state["players"][token] = {
             "id": token, "public_id": uuid.uuid4().hex[:12], "name": name,
-            "score": 0, "ready": False, "last_seen": time.time(), "session_key": session_key,
+            "score": 0, "ready": False, "wrong_count": 0, "last_seen": time.time(), "session_key": session_key,
         }
         state["turn_order"].append(token)
         sync_host(state)
@@ -368,38 +370,46 @@ def api_guess(data: dict = Body(default={} )):
         if not player:
             return snapshot(state)
         if state["status"] != "playing":
-            state["last_event"] = "Aguardando todos marcarem Pronto para chutar."
+            state["last_event"] = "A rodada não está em andamento."
+            return snapshot(state)
+        player.setdefault("wrong_count", 0)
+        if player["wrong_count"] >= MAX_WRONG:
+            state["last_event"] = f"{player['name']} já foi eliminado e aguarda a próxima rodada."
             return snapshot(state)
         letter = normalize_word(str(data.get("letter") or ""))
         if len(letter) != 1:
             state["last_event"] = "Escolha apenas uma letra por vez."
             return snapshot(state)
         guessed = set(state["guessed"])
-        if letter and letter not in guessed:
-            guessed.add(letter)
-            state["guessed"] = sorted(guessed)
-            secret = state["secret_word"]
-            if letter in secret:
-                hits = secret.count(letter)
-                player["score"] += hits * 10
-                if all(ch in guessed for ch in secret):
-                    state["status"] = "won"
-            reset_ready(state, False)
-                    reset_ready(state, False)
-                    player["score"] += 25
-                    state["last_event"] = f"{player['name']} fechou \"{secret}\" (+25 bônus)!"
-                else:
-                    state["last_event"] = f"{player['name']} acertou \"{letter}\" (+{hits * 10} pts)."
-            else:
-                state["wrong_count"] += 1
-                player["score"] = max(0, player["score"] - 5)
-                if state["wrong_count"] >= MAX_WRONG:
-                    state["status"] = "lost"
+        if letter in guessed:
+            state["last_event"] = f"A letra {letter} já foi tentada."
+            return snapshot(state)
+        guessed.add(letter)
+        state["guessed"] = sorted(guessed)
+        secret = state["secret_word"]
+        if letter in secret:
+            hits = secret.count(letter)
+            player["score"] += hits * 10
+            if all(ch in guessed for ch in secret):
+                state["status"] = "won"
                 reset_ready(state, False)
-                    reset_ready(state, False)
-                    state["last_event"] = f"Fim de jogo! Era \"{secret}\"."
-                else:
-                    state["last_event"] = f"{player['name']} errou \"{letter}\" ({state['wrong_count']}/{MAX_WRONG})."
+                player["score"] += 25
+                state["last_event"] = f"{player['name']} fechou a palavra (+{hits * 10 + 25} pts)!"
+            else:
+                state["last_event"] = f"{player['name']} acertou a letra {letter} (+{hits * 10} pts)."
+        else:
+            player["wrong_count"] += 1
+            player["score"] = max(0, player["score"] - 5)
+            lives = MAX_WRONG - player["wrong_count"]
+            if lives <= 0:
+                state["last_event"] = f"{player['name']} perdeu todas as vidas e foi eliminado desta rodada."
+            else:
+                state["last_event"] = f"{player['name']} errou {letter} e perdeu uma vida ({lives}/{MAX_WRONG} restantes)."
+            active_players = [p for p in state["players"].values() if int(p.get("wrong_count", 0)) < MAX_WRONG]
+            if not active_players:
+                state["status"] = "lost"
+                reset_ready(state, False)
+                state["last_event"] = f"Todos foram eliminados! A palavra era {secret}."
         return snapshot(state)
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
