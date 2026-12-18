@@ -196,6 +196,7 @@
   <script>
     let myId = null;
     let pollTimer = null;
+    let heartbeatTimer = null;
 
     const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
     const kb = document.getElementById("keyboard");
@@ -307,6 +308,22 @@
       document.getElementById("newRound").disabled = !isMyTurn;
       document.getElementById("customWord").disabled = !isMyTurn;
       document.getElementById("customHint").disabled = !isMyTurn;
+    }
+
+    async function sendHeartbeat() {
+      if (!myId) return;
+      try {
+        const result = await postJson("/api/heartbeat", { id: myId });
+        if (result.expired) {
+          const joined = await postJson("/api/join");
+          myId = joined.id;
+          document.getElementById("nameInput").value = "";
+          document.getElementById("myName").textContent = joined.name;
+          renderState(joined.state);
+        } else {
+          renderState(result.state);
+        }
+      } catch (_) {}
     }
 
     async function sendGuess(letter) {
