@@ -251,20 +251,13 @@ def api_ready(data: dict = Body(default={} )):
 def api_leave(data: dict = Body(default={} )):
     def action(state):
         token = str(data.get("id") or "")
-        was_host = token == state["host_id"]
         if token and token in state["players"]:
             leaving = state["players"].pop(token)
             state["turn_order"] = [item for item in state["turn_order"] if item != token]
             state["last_event"] = f"{leaving['name']} saiu da sala."
-        new_token = uuid.uuid4().hex[:8]
-        new_name = f"Jogador-{new_token[:4].upper()}"
-        state["players"][new_token] = {"id": new_token, "name": new_name, "score": 0, "ready": False, "last_seen": time.time()}
-        state["turn_order"].append(new_token)
-        if was_host:
-            state["host_id"] = new_token
-        sync_host(state)
-        check_all_ready(state)
-        return {"id": new_token, "name": new_name, "state": snapshot(state)}
+            sync_host(state)
+            check_all_ready(state)
+        return snapshot(state)
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
 
