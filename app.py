@@ -42,12 +42,12 @@ def get_redis() -> Redis:
 def initial_state():
     return {
         "round_idx": 0,
-        "secret_word": BANK[0]["word"],
-        "hint": BANK[0]["hint"],
+        "secret_word": "",
+        "hint": "Aguardando a pessoa da vez escolher a palavra",
         "guessed": [],
         "wrong_count": 0,
-        "status": "lobby",
-        "last_event": "Aguardando todos marcarem Pronto para começar a rodada.",
+        "status": "choosing",
+        "last_event": "Aguardando a pessoa da vez escolher a palavra para iniciar a rodada.",
         "players": {},
         "turn_order": [],
         "host_id": None,
@@ -266,7 +266,7 @@ def api_ready(data: dict = Body(default={} )):
     def action(state):
         token = str(data.get("id") or "")
         player = state["players"].get(token)
-        if player:
+        if player and state["status"] == "lobby":
             player["ready"] = not bool(player.get("ready"))
             state["last_event"] = (
                 f"{player['name']} marcou PRONTO." if player["ready"]
@@ -395,19 +395,20 @@ def api_new_round(data: dict = Body(default={} )):
             result = snapshot(state)
             result["lastEvent"] = f"Apenas {host_name} pode iniciar a próxima rodada agora (ou use Pular vez)."
             return result
+        if state["status"] not in ("choosing", "won", "lost"):
+            result = snapshot(state)
+            result["lastEvent"] = "Aguarde o fim da rodada para escolher a próxima palavra."
+            return result
         custom_word = normalize_word(str(data.get("word") or ""))
         custom_hint = str(data.get("hint") or "").strip()[:80]
         chooser_name = state["players"].get(token, {}).get("name", "Alguém")
-        if len(custom_word) >= 3:
-            state["secret_word"] = custom_word
-            state["hint"] = custom_hint or "Palavra personalizada"
-            state["last_event"] = f"{chooser_name} preparou uma nova palavra! Marquem Pronto."
-        else:
-            state["round_idx"] = (state["round_idx"] + 1) % len(BANK)
-            entry = BANK[state["round_idx"]]
-            state["secret_word"] = entry["word"]
-            state["hint"] = entry["hint"]
-            state["last_event"] = f"Nova rodada (banco) por {chooser_name}! Dica: {entry['hint']} — Marquem Pronto."
+        if len(custom_word) < 3:
+            result = snapshot(state)
+            result["lastEvent"] = "Escolha uma palavra com pelo menos 3 letras para iniciar a rodada."
+            return result
+        state["secret_word"] = custom_word
+        state["hint"] = custom_hint or "Palavra escolhida"
+        state["last_event"] = f"{chooser_name} escolheu a palavra! Todos podem marcar Pronto."
         state["guessed"] = []
         state["wrong_count"] = 0
         state["status"] = "lobby"
