@@ -1,0 +1,333 @@
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+from typing import Callable
+
+from fastapi import FastAPI, Body, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+from upstash_redis import Redis
+
+APP_DIR = Path(__file__).resolve().parent
+STATE_KEY = "ultimo-antes-ferias:state:v1"
+LOCK_KEY = "ultimo-antes-ferias:lock:v1"
+LOCK_RELEASE_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+
+BANK = [
+    {"word": "FERIAS", "hint": "O que começa hoje à tarde"},
+    {"word": "CAFEZINHO", "hint": "Combustível oficial da firma"},
+    {"word": "REUNIAO", "hint": "Poderia ter sido um e-mail"},
+    {"word": "MALAS", "hint": "Hora de arrumar para viajar"},
+    {"word": "PLANILHA", "hint": "Excel chorando em silêncio"},
+]
+MAX_WRONG = 6
+
+app = FastAPI(title="Jogo da Forca - Último dia antes das férias")
+
+
+def get_redis() -> Redis:
+    url = os.getenv("UPSTASH_REDIS_REST_URL") or os.getenv("KV_REST_API_URL")
+    token = os.getenv("UPSTASH_REDIS_REST_TOKEN") or os.getenv("KV_REST_API_TOKEN")
+    if not url or not token:
+        raise HTTPException(
+            status_code=503,
+            detail="Banco não configurado. Conecte o Upstash Redis ao projeto Vercel e faça um novo deploy.",
+        )
+    return Redis(url=url, token=token, rest_retries=1, allow_telemetry=False)
+
+
+def initial_state():
+    return {
+        "round_idx": 0,
+        "secret_word": BANK[0]["word"],
+        "hint": BANK[0]["hint"],
+        "guessed": [],
+        "wrong_count": 0,
+        "status": "lobby",
+        "last_event": "Aguardando todos marcarem Pronto para começar a rodada.",
+        "players": {},
+        "turn_order": [],
+        "host_id": None,
+    }
+
+
+def load_state(redis: Redis):
+    raw = redis.get(STATE_KEY)
+    if not raw:
+        return initial_state()
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    if isinstance(raw, dict):
+        return raw
+    return json.loads(raw)
+
+
+def save_state(redis: Redis, state):
+    redis.set(STATE_KEY, json.dumps(state, ensure_ascii=False, separators=(",", ":")))
+
+
+def mutate_state(mutator: Callable):
+    redis = get_redis()
+    lock_token = uuid.uuid4().hex
+    acquired = False
+    for _ in range(30):
+        if redis.set(LOCK_KEY, lock_token, nx=True, px=10000):
+            acquired = True
+            break
+        time.sleep(0.05)
+    if not acquired:
+        raise HTTPException(status_code=503, detail="A sala está ocupada. Tente novamente em alguns segundos.")
+    try:
+        state = load_state(redis)
+        result = mutator(state)
+        save_state(redis, state)
+        return result
+    finally:
+        try:
+            redis.execute(["EVAL", LOCK_RELEASE_SCRIPT, "1", LOCK_KEY, lock_token])
+        except Exception:
+            # O bloqueio também expira automaticamente em 10 segundos.
+            pass
+
+
+def normalize_word(text: str) -> str:
+    replacements = str.maketrans(
+        "ÁÀÃÂÄÉÈÊËÍÌÎÏÓÒÕÔÖÚÙÛÜÇáàãâäéèêëíìîïóòõôöúùûüç",
+        "AAAAAEEEEIIIIOOOOOUUUUCAAAAAEEEEIIIIOOOOOUUUUC",
+    )
+    cleaned = (text or "").translate(replacements).upper()
+    return "".join(ch for ch in cleaned if "A" <= ch <= "Z")
+
+
+def sync_host(state):
+    order = [tid for tid in state["turn_order"] if tid in state["players"]]
+    state["turn_order"] = order
+    if not order:
+        state["host_id"] = None
+    elif state["host_id"] not in state["players"]:
+        state["host_id"] = order[0]
+
+
+def advance_host(state):
+    sync_host(state)
+    order = state["turn_order"]
+    if not order:
+        state["host_id"] = None
+    elif state["host_id"] in order:
+        idx = order.index(state["host_id"])
+        state["host_id"] = order[(idx + 1) % len(order)]
+    else:
+        state["host_id"] = order[0]
+
+
+def reset_ready(state, value=False):
+    for player in state["players"].values():
+        player["ready"] = value
+
+
+def check_all_ready(state):
+    players = list(state["players"].values())
+    if not players:
+        return
+    ready_count = sum(1 for player in players if player.get("ready"))
+    if state["status"] == "lobby" and ready_count == len(players):
+        state["status"] = "playing"
+        state["last_event"] = f"Todos prontos! Rodada iniciada — Dica: {state['hint']}"
+
+
+def snapshot(state):
+    sync_host(state)
+    secret = state["secret_word"]
+    guessed = set(state["guessed"])
+    slots = [ch if ch in guessed else "" for ch in secret]
+    board = sorted(state["players"].values(), key=lambda p: (-p["score"], p["name"]))
+    host_id = state["host_id"]
+    host_name = state["players"][host_id]["name"] if host_id in state["players"] else None
+    queue_names = [state["players"][tid]["name"] for tid in state["turn_order"] if tid in state["players"]]
+    ready_count = sum(1 for player in state["players"].values() if player.get("ready"))
+    return {
+        "slots": slots,
+        "length": len(secret),
+        "hint": state["hint"],
+        "guessed": sorted(guessed),
+        "wrongCount": state["wrong_count"],
+        "maxWrong": MAX_WRONG,
+        "status": state["status"],
+        "revealWord": secret if state["status"] in ("won", "lost") else None,
+        "lastEvent": state["last_event"],
+        "leaderboard": board,
+        "hostId": host_id,
+        "hostName": host_name,
+        "turnOrder": queue_names,
+        "readyCount": ready_count,
+        "totalPlayers": len(state["players"]),
+    }
+
+
+@app.get("/")
+def home():
+    return FileResponse(APP_DIR / "index.html", media_type="text/html")
+
+
+@app.get("/api/state")
+def api_state():
+    redis = get_redis()
+    state = load_state(redis)
+    return JSONResponse(snapshot(state), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/join")
+def api_join():
+    def action(state):
+        token = uuid.uuid4().hex[:8]
+        name = f"Jogador-{token[:4].upper()}"
+        state["players"][token] = {"id": token, "name": name, "score": 0, "ready": False}
+        state["turn_order"].append(token)
+        sync_host(state)
+        return {"id": token, "name": name, "state": snapshot(state)}
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/name")
+def api_name(data: dict = Body(default={} )):
+    def action(state):
+        token = str(data.get("id") or "")
+        player = state["players"].get(token)
+        if player:
+            clean = " ".join(str(data.get("name") or "").strip().split())[:18]
+            if len(clean) >= 2:
+                player["name"] = clean
+                state["last_event"] = f"{clean} entrou no placar."
+        return snapshot(state)
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/ready")
+def api_ready(data: dict = Body(default={} )):
+    def action(state):
+        token = str(data.get("id") or "")
+        player = state["players"].get(token)
+        if player:
+            player["ready"] = not bool(player.get("ready"))
+            state["last_event"] = (
+                f"{player['name']} marcou PRONTO." if player["ready"]
+                else f"{player['name']} desmarcou pronto."
+            )
+            check_all_ready(state)
+        return snapshot(state)
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/leave")
+def api_leave(data: dict = Body(default={} )):
+    def action(state):
+        token = str(data.get("id") or "")
+        was_host = token == state["host_id"]
+        if token and token in state["players"]:
+            leaving = state["players"].pop(token)
+            state["turn_order"] = [item for item in state["turn_order"] if item != token]
+            state["last_event"] = f"{leaving['name']} saiu da sala."
+        new_token = uuid.uuid4().hex[:8]
+        new_name = f"Jogador-{new_token[:4].upper()}"
+        state["players"][new_token] = {"id": new_token, "name": new_name, "score": 0, "ready": False}
+        state["turn_order"].append(new_token)
+        if was_host:
+            state["host_id"] = new_token
+        sync_host(state)
+        check_all_ready(state)
+        return {"id": new_token, "name": new_name, "state": snapshot(state)}
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/guess")
+def api_guess(data: dict = Body(default={} )):
+    def action(state):
+        token = str(data.get("id") or "")
+        player = state["players"].get(token)
+        if not player:
+            return snapshot(state)
+        if state["status"] != "playing":
+            state["last_event"] = "Aguardando todos marcarem Pronto para chutar."
+            return snapshot(state)
+        letter = normalize_word(str(data.get("letter") or ""))[:1]
+        guessed = set(state["guessed"])
+        if letter and letter not in guessed:
+            guessed.add(letter)
+            state["guessed"] = sorted(guessed)
+            secret = state["secret_word"]
+            if letter in secret:
+                hits = secret.count(letter)
+                player["score"] += hits * 10
+                if all(ch in guessed for ch in secret):
+                    state["status"] = "won"
+                    player["score"] += 25
+                    state["last_event"] = f"{player['name']} fechou \"{secret}\" (+25 bônus)!"
+                else:
+                    state["last_event"] = f"{player['name']} acertou \"{letter}\" (+{hits * 10} pts)."
+            else:
+                state["wrong_count"] += 1
+                player["score"] = max(0, player["score"] - 5)
+                if state["wrong_count"] >= MAX_WRONG:
+                    state["status"] = "lost"
+                    state["last_event"] = f"Fim de jogo! Era \"{secret}\"."
+                else:
+                    state["last_event"] = f"{player['name']} errou \"{letter}\" ({state['wrong_count']}/{MAX_WRONG})."
+        return snapshot(state)
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/skip-turn")
+def api_skip_turn(data: dict = Body(default={} )):
+    def action(state):
+        sync_host(state)
+        if state["turn_order"]:
+            skipped = state["players"].get(state["host_id"], {}).get("name", "Alguém")
+            advance_host(state)
+            next_name = state["players"].get(state["host_id"], {}).get("name", "Ninguém")
+            state["last_event"] = f"{skipped} pulou a vez. Agora é a vez de {next_name} escolher a palavra."
+        return snapshot(state)
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/new-round")
+def api_new_round(data: dict = Body(default={} )):
+    def action(state):
+        sync_host(state)
+        token = str(data.get("id") or "")
+        current_host = state["host_id"]
+        if current_host and token != current_host:
+            host_name = state["players"][current_host]["name"]
+            result = snapshot(state)
+            result["lastEvent"] = f"Apenas {host_name} pode iniciar a próxima rodada agora (ou use Pular vez)."
+            return result
+        custom_word = normalize_word(str(data.get("word") or ""))
+        custom_hint = str(data.get("hint") or "").strip()[:80]
+        chooser_name = state["players"].get(token, {}).get("name", "Alguém")
+        if len(custom_word) >= 3:
+            state["secret_word"] = custom_word
+            state["hint"] = custom_hint or "Palavra personalizada"
+            state["last_event"] = f"{chooser_name} preparou uma nova palavra! Marquem Pronto."
+        else:
+            state["round_idx"] = (state["round_idx"] + 1) % len(BANK)
+            entry = BANK[state["round_idx"]]
+            state["secret_word"] = entry["word"]
+            state["hint"] = entry["hint"]
+            state["last_event"] = f"Nova rodada (banco) por {chooser_name}! Dica: {entry['hint']} — Marquem Pronto."
+        state["guessed"] = []
+        state["wrong_count"] = 0
+        state["status"] = "lobby"
+        reset_ready(state, False)
+        advance_host(state)
+        return snapshot(state)
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/reset-scores")
+def api_reset_scores(data: dict = Body(default={} )):
+    def action(state):
+        for player in state["players"].values():
+            player["score"] = 0
+        state["last_event"] = "Placar zerado para a próxima partida."
+        return snapshot(state)
+    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
