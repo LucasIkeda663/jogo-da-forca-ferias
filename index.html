@@ -257,6 +257,8 @@
     let myPublicId = null;
     let pollTimer = null;
     let pollInFlight = false;
+    // Impede que respostas antigas sobrescrevam um estado mais recente.
+    let lastRenderedStateVersion = -1;
     let heartbeatTimer = null;
     let heartbeatInFlight = false;
     let initStarted = false;
@@ -352,6 +354,9 @@
 
     function renderState(state) {
       if (!state || !Array.isArray(state.slots)) return;
+      const incomingVersion = Number.isFinite(Number(state.stateVersion)) ? Number(state.stateVersion) : 0;
+      if (incomingVersion < lastRenderedStateVersion) return;
+      lastRenderedStateVersion = incomingVersion;
 
       document.getElementById("hint").textContent = state.hint ?? "-";
       const meState = (state.leaderboard || []).find(p => p.id === myPublicId);
