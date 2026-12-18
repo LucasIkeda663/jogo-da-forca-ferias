@@ -186,6 +186,7 @@
         <input id="wordGuess" type="text" placeholder="Tentar adivinhar a palavra" maxlength="40" autocomplete="off" />
         <button id="guessWordBtn">Tentar palavra</button>
       </div>
+      <div id="wordGuessInfo" class="sub" style="margin-top:6px;">Revele pelo menos 1/3 das letras para tentar a palavra. Quanto menos letras reveladas, maior o bônus (até +50).</div>
 
       <div class="host-box">
         <div class="sub">
@@ -367,8 +368,12 @@
 
       const wordGuessInput = document.getElementById("wordGuess");
       const guessWordBtn = document.getElementById("guessWordBtn");
-      wordGuessInput.disabled = !myId || state.status !== "playing";
-      guessWordBtn.disabled = !myId || state.status !== "playing";
+      const canGuessWord = (state.revealedCount ?? 0) >= (state.minRevealedForWord ?? 1);
+      wordGuessInput.disabled = !myId || state.status !== "playing" || !canGuessWord;
+      guessWordBtn.disabled = !myId || state.status !== "playing" || !canGuessWord;
+      document.getElementById("wordGuessInfo").textContent = canGuessWord
+        ? `Você já pode tentar! Bônus atual: +${state.wordGuessBonus ?? 50} pontos. Quanto menos letras reveladas, maior o bônus.`
+        : `Revele mais ${Math.max(0, (state.minRevealedForWord ?? 1) - (state.revealedCount ?? 0))} letra(s) para liberar a tentativa (mínimo: 1/3 da palavra).`;
 
       const guessedSet = new Set(state.guessed || []);
       const wordSet = new Set(state.slots.filter(Boolean));
