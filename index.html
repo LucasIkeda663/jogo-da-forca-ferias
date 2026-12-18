@@ -322,7 +322,7 @@
       const meState = (state.leaderboard || []).find(p => p.id === myPublicId);
       const myErrors = meState ? (meState.wrongCount || 0) : 0;
       const myLives = meState ? (meState.livesRemaining ?? 6) : 6;
-      document.getElementById("wrong").textContent = \`\${myLives}/\${state.maxWrong ?? 6}\`;
+      document.getElementById("wrong").textContent = myLives + "/" + (state.maxWrong ?? 6);
       document.getElementById("event").textContent = state.lastEvent ?? "";
       document.getElementById("readySummary").textContent = `${state.readyCount ?? 0}/${state.totalPlayers ?? 0}`;
 
