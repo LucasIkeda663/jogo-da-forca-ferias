@@ -311,6 +311,10 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload.detail || "Falha na solicitação.");
+      }
       return res.json();
     }
 
