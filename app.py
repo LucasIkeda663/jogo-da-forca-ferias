@@ -98,14 +98,15 @@ def get_redis() -> Redis:
 
 
 def initial_state():
+    selected = random.choice(BANK)
     return {
-        "round_idx": 0,
-        "secret_word": "",
-        "hint": "Aguardando o sorteio da próxima palavra",
+        "round_idx": 1,
+        "secret_word": selected["word"],
+        "hint": selected["hint"],
         "guessed": [],
         "wrong_count": 0,
-        "status": "choosing",
-        "last_event": "Aguardando a pessoa da vez sortear uma palavra para iniciar a rodada.",
+        "status": "lobby",
+        "last_event": "Nova palavra sorteada automaticamente. Todos podem marcar Pronto.",
         "players": {},
         "turn_order": [],
         "host_id": None,
@@ -207,7 +208,21 @@ def check_all_ready(state):
     if not players:
         return
     ready_count = sum(1 for player in players if player.get("ready"))
-    if state["status"] == "lobby" and ready_count == len(players):
+    if ready_count != len(players):
+        return
+
+    if state["status"] in ("won", "lost"):
+        previous_word = state.get("secret_word", "")
+        candidates = [item for item in BANK if item["word"] != previous_word]
+        selected = random.choice(candidates or BANK)
+        state["secret_word"] = selected["word"]
+        state["hint"] = selected["hint"]
+        state["round_idx"] = int(state.get("round_idx", 0)) + 1
+        state["guessed"] = []
+        state["wrong_count"] = 0
+        state["status"] = "playing"
+        state["last_event"] = f"Todos prontos! Nova rodada iniciada automaticamente — Dica: {state['hint']}"
+    elif state["status"] == "lobby":
         state["status"] = "playing"
         state["last_event"] = f"Todos prontos! Rodada iniciada — Dica: {state['hint']}"
 
@@ -324,7 +339,7 @@ def api_ready(data: dict = Body(default={} )):
     def action(state):
         token = str(data.get("id") or "")
         player = state["players"].get(token)
-        if player and state["status"] == "lobby":
+        if player and state["status"] in ("lobby", "won", "lost"):
             player["ready"] = not bool(player.get("ready"))
             state["last_event"] = (
                 f"{player['name']} marcou PRONTO." if player["ready"]
@@ -441,39 +456,6 @@ def api_skip_turn(data: dict = Body(default={} )):
         return snapshot(state)
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
-
-@app.post("/api/new-round")
-def api_new_round(data: dict = Body(default={} )):
-    def action(state):
-        sync_host(state)
-        token = str(data.get("id") or "")
-        current_host = state["host_id"]
-        if not current_host or token != current_host:
-            host_name = state["players"].get(current_host, {}).get("name", "a pessoa da vez")
-            result = snapshot(state)
-            result["lastEvent"] = f"Apenas {host_name} pode sortear a palavra agora."
-            return result
-        if state["status"] not in ("choosing", "won", "lost"):
-            result = snapshot(state)
-            result["lastEvent"] = "Aguarde o fim da rodada para sortear a próxima palavra."
-            return result
-
-        # Sorteia no servidor: os participantes nunca enviam nem escolhem a palavra.
-        previous_word = state.get("secret_word", "")
-        candidates = [item for item in BANK if item["word"] != previous_word]
-        selected = random.choice(candidates or BANK)
-        chooser_name = state["players"].get(token, {}).get("name", "A pessoa da vez")
-        state["secret_word"] = selected["word"]
-        state["hint"] = selected["hint"]
-        state["round_idx"] = int(state.get("round_idx", 0)) + 1
-        state["last_event"] = f"{chooser_name} sorteou uma palavra do banco! Todos podem marcar Pronto."
-        state["guessed"] = []
-        state["wrong_count"] = 0
-        state["status"] = "lobby"
-        reset_ready(state, False)
-        advance_host(state)
-        return snapshot(state)
-    return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
 @app.post("/api/reset-scores")
 def api_reset_scores(data: dict = Body(default={} )):
