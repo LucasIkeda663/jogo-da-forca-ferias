@@ -374,6 +374,9 @@
         myId = joined.id;
         document.getElementById("myName").textContent = joined.name;
         renderState(joined.state);
+        await sendHeartbeat();
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+        heartbeatTimer = setInterval(sendHeartbeat, 15000);
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = setInterval(async () => {
           try {
