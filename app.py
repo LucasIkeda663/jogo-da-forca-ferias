@@ -110,6 +110,7 @@ def initial_state():
         "players": {},
         "turn_order": [],
         "host_id": None,
+        "current_turn_id": None,
     }
 
 
@@ -198,6 +199,26 @@ def advance_host(state):
         state["host_id"] = order[0]
 
 
+def sync_turn(state):
+    order = [tid for tid in state.get("turn_order", []) if tid in state["players"]]
+    state["turn_order"] = order
+    eligible = [tid for tid in order if int(state["players"][tid].get("wrong_count", 0)) < MAX_WRONG]
+    if state.get("current_turn_id") not in eligible:
+        state["current_turn_id"] = eligible[0] if eligible else None
+
+
+def advance_turn(state):
+    sync_turn(state)
+    eligible = [tid for tid in state["turn_order"] if int(state["players"][tid].get("wrong_count", 0)) < MAX_WRONG]
+    current = state.get("current_turn_id")
+    if not eligible:
+        state["current_turn_id"] = None
+    elif current in eligible:
+        state["current_turn_id"] = eligible[(eligible.index(current) + 1) % len(eligible)]
+    else:
+        state["current_turn_id"] = eligible[0]
+
+
 def reset_ready(state, value=False):
     for player in state["players"].values():
         player["ready"] = value
@@ -235,6 +256,7 @@ def public_player_id(token, player):
 
 def snapshot(state):
     sync_host(state)
+    sync_turn(state)
     secret = state["secret_word"]
     guessed = set(state["guessed"])
     slots = [ch if ch in guessed else "" for ch in secret]
@@ -255,6 +277,9 @@ def snapshot(state):
     host_id = public_player_id(host_token, state["players"][host_token]) if host_token in state["players"] else None
     host_name = state["players"][host_token]["name"] if host_token in state["players"] else None
     queue_names = [state["players"][tid]["name"] for tid in state["turn_order"] if tid in state["players"]]
+    current_turn_token = state.get("current_turn_id")
+    current_turn_id = public_player_id(current_turn_token, state["players"][current_turn_token]) if current_turn_token in state["players"] else None
+    current_turn_name = state["players"][current_turn_token]["name"] if current_turn_token in state["players"] else None
     ready_count = sum(1 for player in state["players"].values() if player.get("ready"))
     return {
         "slots": slots, "length": len(secret), "revealedCount": revealed_count,
@@ -264,6 +289,7 @@ def snapshot(state):
         "revealWord": secret if state["status"] in ("won", "lost") else None,
         "lastEvent": state["last_event"], "leaderboard": board,
         "hostId": host_id, "hostName": host_name, "turnOrder": queue_names,
+        "currentTurnId": current_turn_id, "currentTurnName": current_turn_name,
         "readyCount": ready_count, "totalPlayers": len(state["players"]),
     }
 
@@ -314,6 +340,7 @@ def api_join(data: dict = Body(default={})):
         }
         state["turn_order"].append(token)
         sync_host(state)
+        sync_turn(state)
         return {"id": token, "publicId": public_player_id(token, state["players"][token]), "name": name, "state": snapshot(state)}
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
@@ -357,6 +384,7 @@ def api_leave(data: dict = Body(default={} )):
             state["turn_order"] = [item for item in state["turn_order"] if item != token]
             state["last_event"] = f"{leaving['name']} saiu da sala."
             sync_host(state)
+            sync_turn(state)
             check_all_ready(state)
         return snapshot(state)
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
