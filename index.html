@@ -180,7 +180,8 @@
       </div>
 
       <div id="event" class="event">A aguardar...</div>
-      <div class="sub" style="margin-top:14px;">Cada jogador escolhe uma letra por vez. Erros descontam somente suas próprias vidas:</div>
+      <div id="turnInfo" class="event" style="border:1px solid var(--accent);">Aguardando início do rodízio...</div>
+      <div class="sub" style="margin-top:14px;">Rodízio: cada pessoa joga na sua vez, com uma tentativa por turno. Erros descontam suas próprias vidas:</div>
       <div id="keyboard" class="keyboard" aria-label="Teclado de letras"></div>
       <div class="row" style="margin-top:14px;">
         <input id="wordGuess" type="text" placeholder="Tentar adivinhar a palavra" maxlength="40" autocomplete="off" />
@@ -365,8 +366,19 @@
       const guessWordBtn = document.getElementById("guessWordBtn");
       const canGuessWord = (state.revealedCount ?? 0) >= (state.minRevealedForWord ?? 1);
       const eliminated = Boolean(meState && meState.eliminated);
-      wordGuessInput.disabled = !myId || eliminated || state.status !== "playing" || !canGuessWord;
-      guessWordBtn.disabled = !myId || eliminated || state.status !== "playing" || !canGuessWord;
+      const isMyTurn = Boolean(myId && state.currentTurnId === myPublicId);
+      const turnInfo = document.getElementById("turnInfo");
+      if (state.status === "playing") {
+        turnInfo.textContent = isMyTurn
+          ? "É a sua vez! Escolha uma letra ou tente a palavra."
+          : "Vez de " + (state.currentTurnName || "aguardando jogador") + ". Aguarde sua vez.";
+      } else {
+        turnInfo.textContent = state.status === "lobby"
+          ? "O rodízio começa quando todos marcarem Pronto."
+          : "Aguardando a próxima rodada.";
+      }
+      wordGuessInput.disabled = !myId || !isMyTurn || eliminated || state.status !== "playing" || !canGuessWord;
+      guessWordBtn.disabled = !myId || !isMyTurn || eliminated || state.status !== "playing" || !canGuessWord;
       document.getElementById("wordGuessInfo").textContent = canGuessWord
         ? `Você já pode tentar! Bônus atual: +${state.wordGuessBonus ?? 50} pontos. Quanto menos letras reveladas, maior o bônus.`
         : `Revele mais ${Math.max(0, (state.minRevealedForWord ?? 1) - (state.revealedCount ?? 0))} letra(s) para liberar a tentativa (mínimo: 1/3 da palavra).`;
@@ -377,7 +389,7 @@
         kb.querySelectorAll(".key").forEach((btn) => {
           const l = btn.dataset.letter;
           const used = guessedSet.has(l);
-          btn.disabled = !myId || eliminated || used || state.status !== "playing";
+          btn.disabled = !myId || !isMyTurn || eliminated || used || state.status !== "playing";
           btn.classList.remove("hit", "miss");
           if (used) btn.classList.add(wordSet.has(l) ? "hit" : "miss");
         });
@@ -396,7 +408,8 @@
         const statusHtml = p.eliminated
           ? '<span style="color:#fca5a5;font-weight:700;">Eliminado</span> · 0/6 vidas'
           : (p.ready ? '<span class="pill-ok">Pronto</span>' : '<span class="pill-wait">Aguardando</span>') + ' · ' + (p.livesRemaining ?? 6) + '/6 vidas';
-        tr.innerHTML = `<td>${idx + 1}</td><td class="${isMe ? "me" : ""}">${p.name}</td><td>${statusHtml}</td><td>${p.score}</td>`;
+        const isCurrentTurn = p.id === state.currentTurnId && state.status === "playing";
+        tr.innerHTML = `<td>${idx + 1}</td><td class="${isMe ? "me" : ""}">${isCurrentTurn ? "▶ " : ""}${p.name}${isCurrentTurn ? " (vez)" : ""}</td><td>${statusHtml}</td><td>${p.score}</td>`;
         board.appendChild(tr);
       });
 
@@ -409,7 +422,6 @@
       readyBtn.className = myReady ? "ready-on" : "ready-off";
       readyBtn.disabled = !myId || !["lobby", "won", "lost"].includes(state.status);
 
-      const isMyTurn = Boolean(myId && state.hostId === myPublicId);
       document.getElementById("hostBox").hidden = true;
       document.getElementById("resetScores").disabled = !myId || !isMyTurn;
     }
