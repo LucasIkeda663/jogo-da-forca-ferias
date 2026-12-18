@@ -344,7 +344,7 @@
 
       for (let i = 1; i <= 6; i++) {
         const part = document.getElementById(`p${i}`);
-        if (part) part.classList.toggle("on", i <= (state.wrongCount ?? 0));
+        if (part) part.classList.toggle("on", i <= myErrors);
       }
 
       const wordEl = document.getElementById("word");
@@ -393,9 +393,9 @@
           document.getElementById("myName").textContent = p.name;
           myReady = Boolean(p.ready);
         }
-        const statusHtml = p.ready
-          ? `<span class="pill-ok">Pronto</span>`
-          : `<span class="pill-wait">Aguardando</span>`;
+        const statusHtml = p.eliminated
+          ? '<span style="color:#fca5a5;font-weight:700;">Eliminado</span> · 0/6 vidas'
+          : (p.ready ? '<span class="pill-ok">Pronto</span>' : '<span class="pill-wait">Aguardando</span>') + ' · ' + (p.livesRemaining ?? 6) + '/6 vidas';
         tr.innerHTML = `<td>${idx + 1}</td><td class="${isMe ? "me" : ""}">${p.name}</td><td>${statusHtml}</td><td>${p.score}</td>`;
         board.appendChild(tr);
       });
