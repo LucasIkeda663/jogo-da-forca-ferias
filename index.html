@@ -128,7 +128,7 @@
       <div class="row" style="justify-content:space-between;">
         <div>
           <h1>Forca da Firma</h1>
-          <div class="sub" style="margin-bottom:4px;">Utilizador temporário: <strong id="myName">a ligar...</strong></div>
+          <div class="sub" style="margin-bottom:4px;">Estado: <strong id="myName">Visitante (somente visualização)</strong></div>
         </div>
         <div class="row">
           <span id="statusBadge" class="badge lobby">Aguardando prontos</span>
@@ -137,9 +137,10 @@
       </div>
 
       <div class="row" style="margin-top:8px;">
-        <input id="nameInput" placeholder="O seu apelido (ex: Ana)" maxlength="18" />
-        <button id="saveName">Guardar apelido</button>
-        <button id="switchUser" class="secondary">Trocar utilizador</button>
+        <input id="nameInput" placeholder="Digite seu apelido para participar" maxlength="18" autocomplete="nickname" />
+        <button id="saveName">Entrar no jogo</button>
+        <button id="switchUser" class="secondary" disabled>Sair do jogo</button>
+        <span id="entryMessage" class="sub">Você está assistindo como visitante. Informe um apelido para participar.</span>
       </div>
 
       <div class="stage">
@@ -211,8 +212,49 @@
       return key;
     }
 
-    async function joinSession() {
-      return postJson("/api/join", { session_key: getSessionKey() });
+    async function joinSession(name) {
+      return postJson("/api/join", { session_key: getSessionKey(), name });
+    }
+
+    function setSpectatorMode(message = "Você está assistindo como visitante. Informe um apelido para participar.") {
+      myId = null;
+      myPublicId = null;
+      document.getElementById("myName").textContent = "Visitante (somente visualização)";
+      document.getElementById("entryMessage").textContent = message;
+      document.getElementById("switchUser").disabled = true;
+      document.getElementById("readyBtn").disabled = true;
+      document.getElementById("newRound").disabled = true;
+      document.getElementById("customWord").disabled = true;
+      document.getElementById("customHint").disabled = true;
+      document.getElementById("skipTurn").disabled = true;
+      document.getElementById("resetScores").disabled = true;
+      if (kb) kb.querySelectorAll("button").forEach((button) => button.disabled = true);
+    }
+
+    async function enterGame() {
+      const input = document.getElementById("nameInput");
+      const name = input.value.trim().replace(/\\s+/g, " ");
+      if (name.length < 2) {
+        document.getElementById("entryMessage").textContent = "Digite um apelido com pelo menos 2 caracteres.";
+        input.focus();
+        return;
+      }
+      const joinButton = document.getElementById("saveName");
+      joinButton.disabled = true;
+      try {
+        const joined = await joinSession(name);
+        myId = joined.id;
+        myPublicId = joined.publicId;
+        document.getElementById("myName").textContent = joined.name;
+        document.getElementById("entryMessage").textContent = "Você entrou no jogo!";
+        document.getElementById("switchUser").disabled = false;
+        renderState(joined.state);
+        await sendHeartbeat();
+      } catch (error) {
+        document.getElementById("entryMessage").textContent = "Não foi possível entrar. Confira o apelido e tente novamente.";
+      } finally {
+        joinButton.disabled = false;
+      }
     }
 
     const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
@@ -292,7 +334,7 @@
         kb.querySelectorAll(".key").forEach((btn) => {
           const l = btn.dataset.letter;
           const used = guessedSet.has(l);
-          btn.disabled = used || state.status !== "playing";
+          btn.disabled = !myId || used || state.status !== "playing";
           btn.classList.remove("hit", "miss");
           if (used) btn.classList.add(wordSet.has(l) ? "hit" : "miss");
         });
@@ -318,27 +360,19 @@
       const readyBtn = document.getElementById("readyBtn");
       readyBtn.textContent = myReady ? "Pronto ✓" : "Marcar Pronto";
       readyBtn.className = myReady ? "ready-on" : "ready-off";
+      readyBtn.disabled = !myId;
 
       const isMyTurn = !state.hostId || state.hostId === myPublicId;
       document.getElementById("turnHost").textContent = state.hostName || "-";
       document.getElementById("turnQueue").textContent = (state.turnOrder || []).join(" → ") || "-";
-      document.getElementById("newRound").disabled = !isMyTurn;
-      document.getElementById("customWord").disabled = !isMyTurn;
-      document.getElementById("customHint").disabled = !isMyTurn;
+      document.getElementById("newRound").disabled = !myId || !isMyTurn;
+      document.getElementById("customWord").disabled = !myId || !isMyTurn;
+      document.getElementById("customHint").disabled = !myId || !isMyTurn;
+      document.getElementById("skipTurn").disabled = !myId;
+      document.getElementById("resetScores").disabled = !myId;
     }
 
-    // Fechar uma aba não remove o jogador; o heartbeat mantém a sessão ativa.
-    window.addEventListener("storage", async (event) => {
-      if (event.key !== SESSION_KEY_NAME || !event.newValue) return;
-      try {
-        const joined = await postJson("/api/join", { session_key: event.newValue });
-        myId = joined.id;
-        myPublicId = joined.publicId;
-        document.getElementById("nameInput").value = "";
-        document.getElementById("myName").textContent = joined.name;
-        renderState(joined.state);
-      } catch (_) {}
-    });
+    // A troca de identidade não cria participantes automaticamente em outras abas.
 
     async function sendHeartbeat() {
       if (!myId || heartbeatInFlight) return;
@@ -372,21 +406,19 @@
         renderState(await postJson("/api/ready", { id: myId }));
       };
 
-      document.getElementById("saveName").onclick = async () => {
-        const name = document.getElementById("nameInput").value;
-        renderState(await postJson("/api/name", { id: myId, name }));
-      };
+      document.getElementById("saveName").onclick = enterGame;
+      document.getElementById("nameInput").addEventListener("keydown", (event) => {
+        if (event.key === "Enter") enterGame();
+      });
 
       document.getElementById("switchUser").onclick = async () => {
-        await postJson("/api/leave", { id: myId });
+        if (myId) await postJson("/api/leave", { id: myId });
         const newKey = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(16).slice(2));
         localStorage.setItem(SESSION_KEY_NAME, newKey);
-        const joined = await joinSession();
-        myId = joined.id;
-        myPublicId = joined.publicId;
         document.getElementById("nameInput").value = "";
-        document.getElementById("myName").textContent = joined.name;
-        renderState(joined.state);
+        setSpectatorMode("Você saiu do jogo. Digite um apelido para entrar novamente.");
+        const response = await fetch("/api/state", { cache: "no-store" });
+        renderState(await response.json());
       };
 
       document.getElementById("newRound").onclick = async () => {
@@ -411,24 +443,21 @@
       initStarted = true;
       initKeyboard();
       bindEvents();
+      setSpectatorMode();
       try {
-        const joined = await joinSession();
-        myId = joined.id;
-        myPublicId = joined.publicId;
-        document.getElementById("myName").textContent = joined.name;
-        renderState(joined.state);
-        await sendHeartbeat();
-        if (heartbeatTimer) clearInterval(heartbeatTimer);
-        heartbeatTimer = setInterval(sendHeartbeat, 15000);
+        const res = await fetch("/api/state", { cache: "no-store" });
+        renderState(await res.json());
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = setInterval(async () => {
           try {
-            const res = await fetch("/api/state", { cache: "no-store" });
-            renderState(await res.json());
+            const response = await fetch("/api/state", { cache: "no-store" });
+            renderState(await response.json());
           } catch (_) {}
         }, 3000);
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+        heartbeatTimer = setInterval(sendHeartbeat, 15000);
       } catch (err) {
-        document.getElementById("event").textContent = "Falha ao ligar à API: " + err.message;
+        document.getElementById("event").textContent = "Falha ao carregar a partida: " + err.message;
       }
     }
 
