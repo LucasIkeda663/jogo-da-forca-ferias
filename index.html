@@ -173,14 +173,14 @@
         </svg>
 
         <div>
-          <div class="sub">Dica: <strong id="hint">-</strong> · Erros: <strong id="wrong">0/6</strong></div>
+          <div class="sub">Dica: <strong id="hint">-</strong> · Suas vidas: <strong id="wrong">6/6</strong></div>
           <div id="word" class="word"></div>
           <div id="reveal" class="sub" style="margin-top:8px;"></div>
         </div>
       </div>
 
       <div id="event" class="event">A aguardar...</div>
-      <div class="sub" style="margin-top:14px;">Escolha apenas <strong>uma letra por vez</strong>:</div>
+      <div class="sub" style="margin-top:14px;">Cada jogador escolhe uma letra por vez. Erros descontam somente suas próprias vidas:</div>
       <div id="keyboard" class="keyboard" aria-label="Teclado de letras"></div>
       <div class="row" style="margin-top:14px;">
         <input id="wordGuess" type="text" placeholder="Tentar adivinhar a palavra" maxlength="40" autocomplete="off" />
@@ -202,7 +202,7 @@
         Prontos: <strong id="readySummary">0/0</strong> · Acerto: +10/letra · Fechar: +25 · Erro: -5
       </div>
       <table>
-        <thead><tr><th>#</th><th>Jogador</th><th>Status</th><th>Pts</th></tr></thead>
+        <thead><tr><th>#</th><th>Jogador</th><th>Status / vidas</th><th>Pts</th></tr></thead>
         <tbody id="board"></tbody>
       </table>
     </aside>
@@ -319,7 +319,10 @@
       if (!state || !Array.isArray(state.slots)) return;
 
       document.getElementById("hint").textContent = state.hint ?? "-";
-      document.getElementById("wrong").textContent = `${state.wrongCount ?? 0}/${state.maxWrong ?? 6}`;
+      const meState = (state.leaderboard || []).find(p => p.id === myPublicId);
+      const myErrors = meState ? (meState.wrongCount || 0) : 0;
+      const myLives = meState ? (meState.livesRemaining ?? 6) : 6;
+      document.getElementById("wrong").textContent = \`\${myLives}/\${state.maxWrong ?? 6}\`;
       document.getElementById("event").textContent = state.lastEvent ?? "";
       document.getElementById("readySummary").textContent = `${state.readyCount ?? 0}/${state.totalPlayers ?? 0}`;
 
@@ -361,8 +364,9 @@
       const wordGuessInput = document.getElementById("wordGuess");
       const guessWordBtn = document.getElementById("guessWordBtn");
       const canGuessWord = (state.revealedCount ?? 0) >= (state.minRevealedForWord ?? 1);
-      wordGuessInput.disabled = !myId || state.status !== "playing" || !canGuessWord;
-      guessWordBtn.disabled = !myId || state.status !== "playing" || !canGuessWord;
+      const eliminated = Boolean(meState && meState.eliminated);
+      wordGuessInput.disabled = !myId || eliminated || state.status !== "playing" || !canGuessWord;
+      guessWordBtn.disabled = !myId || eliminated || state.status !== "playing" || !canGuessWord;
       document.getElementById("wordGuessInfo").textContent = canGuessWord
         ? `Você já pode tentar! Bônus atual: +${state.wordGuessBonus ?? 50} pontos. Quanto menos letras reveladas, maior o bônus.`
         : `Revele mais ${Math.max(0, (state.minRevealedForWord ?? 1) - (state.revealedCount ?? 0))} letra(s) para liberar a tentativa (mínimo: 1/3 da palavra).`;
@@ -373,7 +377,7 @@
         kb.querySelectorAll(".key").forEach((btn) => {
           const l = btn.dataset.letter;
           const used = guessedSet.has(l);
-          btn.disabled = !myId || used || state.status !== "playing";
+          btn.disabled = !myId || eliminated || used || state.status !== "playing";
           btn.classList.remove("hit", "miss");
           if (used) btn.classList.add(wordSet.has(l) ? "hit" : "miss");
         });
@@ -395,6 +399,10 @@
         tr.innerHTML = `<td>${idx + 1}</td><td class="${isMe ? "me" : ""}">${p.name}</td><td>${statusHtml}</td><td>${p.score}</td>`;
         board.appendChild(tr);
       });
+
+      if (myId && eliminated) {
+        document.getElementById("event").textContent = "Você perdeu suas 6 vidas. Pode acompanhar a rodada, mas só volta a jogar na próxima.";
+      }
 
       const readyBtn = document.getElementById("readyBtn");
       readyBtn.textContent = myReady ? "Pronto ✓" : (["won", "lost"].includes(state.status) ? "Pronto para próxima" : "Marcar Pronto");
