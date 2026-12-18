@@ -219,15 +219,18 @@ def api_heartbeat(data: dict = Body(default={})):
 @app.post("/api/join")
 def api_join(data: dict = Body(default={})):
     def action(state):
-        # Chave estável por aba: recargas e chamadas repetidas reutilizam o jogador.
+        # Só cria uma sessão quando a pessoa informa um apelido válido.
         session_key = str(data.get("session_key") or "").strip()[:100]
+        name = " ".join(str(data.get("name") or "").strip().split())[:18]
+        if len(name) < 2:
+            raise HTTPException(status_code=400, detail="Digite um apelido com pelo menos 2 caracteres para entrar.")
         if session_key:
             for existing_id, existing in state["players"].items():
                 if existing.get("session_key") == session_key:
                     existing["last_seen"] = time.time()
-                    return {"id": existing_id, "publicId": public_player_id(existing_id, existing), "name": existing["name"], "state": snapshot(state)}
+                    existing["name"] = name
+                    return {"id": existing_id, "publicId": public_player_id(existing_id, existing), "name": name, "state": snapshot(state)}
         token = uuid.uuid4().hex[:8]
-        name = f"Jogador-{token[:4].upper()}"
         state["players"][token] = {
             "id": token, "public_id": uuid.uuid4().hex[:12], "name": name,
             "score": 0, "ready": False, "last_seen": time.time(), "session_key": session_key,
