@@ -422,7 +422,11 @@ def api_guess_word(data: dict = Body(default={} )):
         if not player:
             return snapshot(state)
         if state["status"] != "playing":
-            state["last_event"] = "Aguardando todos marcarem Pronto para tentar a palavra."
+            state["last_event"] = "A rodada não está em andamento."
+            return snapshot(state)
+        player.setdefault("wrong_count", 0)
+        if player["wrong_count"] >= MAX_WRONG:
+            state["last_event"] = f"{player['name']} já foi eliminado e aguarda a próxima rodada."
             return snapshot(state)
         attempt = normalize_word(str(data.get("word") or ""))
         if len(attempt) < 2:
@@ -441,14 +445,18 @@ def api_guess_word(data: dict = Body(default={} )):
             reset_ready(state, False)
             state["last_event"] = f"{player['name']} acertou a palavra completa (+{bonus} bônus)!"
         else:
-            state["wrong_count"] += 1
+            player["wrong_count"] += 1
             player["score"] = max(0, player["score"] - 5)
-            if state["wrong_count"] >= MAX_WRONG:
+            lives = MAX_WRONG - player["wrong_count"]
+            if lives <= 0:
+                state["last_event"] = f"{player['name']} errou a palavra e foi eliminado desta rodada."
+            else:
+                state["last_event"] = f"{player['name']} errou a palavra e perdeu uma vida ({lives}/{MAX_WRONG} restantes)."
+            active_players = [p for p in state["players"].values() if int(p.get("wrong_count", 0)) < MAX_WRONG]
+            if not active_players:
                 state["status"] = "lost"
                 reset_ready(state, False)
-                state["last_event"] = f"Fim de jogo! Era \"{secret}\"."
-            else:
-                state["last_event"] = f"{player['name']} tentou a palavra e errou ({state['wrong_count']}/{MAX_WRONG})."
+                state["last_event"] = f"Todos foram eliminados! A palavra era {secret}."
         return snapshot(state)
     return JSONResponse(mutate_state(action), headers={"Cache-Control": "no-store"})
 
